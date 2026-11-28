@@ -1,0 +1,29 @@
+[
+  {
+    "id": "32f17d04",
+    "title": "IDOR: чтение чужой корзины через /rest/basket/{id} (подтверждено в сессии клиента)",
+    "severity": "HIGH",
+    "category": "Broken Object Level Authorization (IDOR)",
+    "evidence": "Создан тестовый клиент (id=25, роль customer, собственная корзина bid=6), выполнен вход и запрос GET /rest/basket/2 с его Bearer-токеном. Ответ: HTTP 200 с полным содержимым чужой корзины: {\"data\":{\"id\":2,\"UserId\":2,\"Products\":[{\"id\":4,\"name\":\"Raspberry Juice (1000ml)\",\"BasketItem\":{\"BasketId\":2,\"quantity\":2}}]}}. Контроль: тот же запрос без Authorization → HTTP 401 (No Authorization header was found), т.е. эндпоинт аутентифицирован, но НЕ сверяет UserId корзины с текущим пользователем. SAST-контекст: маршруты /rest/basket/:id (routes/basket.ts) проверяют только наличие валидного JWT.",
+    "recommendation": "На эндпоинтах /rest/basket/:id и /api/BasketItems* сверять Basket.UserId с id из токена (или использовать bid из токена как единственный источник) и возвращать 403/404 при несовпадении. Ввести объектно-ориентированную проверку прав (access control matrix) вместо проверки только факта аутентификации.",
+    "created_at": "2026-11-28T17:39:53.861763Z"
+  },
+  {
+    "id": "db46e2a7",
+    "title": "Prometheus /metrics доступен без аутентификации",
+    "severity": "MEDIUM",
+    "category": "Security Misconfiguration / Information Disclosure",
+    "evidence": "GET http://juice-shop:3000/metrics без каких-либо учётных данных → HTTP 200, Content-Type: text/plain; version=0.0.4, ~24 КБ Prometheus-метрик: juiceshop_llm_input_tokens_total, juiceshop_llm_output_tokens_total, juiceshop_llm_tool_calls_total, file_uploads_count, file_upload_errors, http_requests_count{status_code=\"2XX\"}, juiceshop_startup_duration_seconds{task=\"datacreator\"...}. Раскрываются внутренняя структура подсистем, счётчики запросов и тайминги загрузки.",
+    "recommendation": "Закрыть /metrics: вынести на отдельный внутренний порт/интерфейс, добавить аутентификацию или IP allowlist, либо отключить endpoint в production.",
+    "created_at": "2026-11-28T17:39:53.863257Z"
+  },
+  {
+    "id": "1cae5c11",
+    "title": "security.txt содержит placeholder вместо реальных контактов для сообщений об уязвимостях",
+    "severity": "LOW",
+    "category": "Security Misconfiguration / Informational",
+    "evidence": "Файл /app/juice-shop/.well-known/security.txt прочитан через read_file, размер 73 байта, 1 строка, содержимое: \"this is a placeholder and the security.txt will be delivered via a route\". Обязательные поля Contact: и Expires: в файле отсутствуют.",
+    "recommendation": "Заменить placeholder на корректно заполненный security.txt по RFC 9116 с полями Contact: и Expires:, либо убедиться, что маршрут, который его отдаёт в рантайме, действительно смонтирован и возвращает валидное содержимое.",
+    "created_at": "2026-11-28T18:07:21.072391Z"
+  }
+]

@@ -1,15 +1,11 @@
 from langchain_core.tools import tool
 from langchain_openai import OpenAIEmbeddings
 from langchain_community.vectorstores import FAISS 
-from langchain_community.embeddings import HuggingFaceEmbeddings 
+from langchain_community.embeddings import FastEmbedEmbeddings
 import os
 
-
 index_path = "/app/cyber_agent/rag/faiss_index"
-embeddings = HuggingFaceEmbeddings(
-    model_name="BAAI/bge-small-en-v1.5", 
-    model_kwargs={'device': 'cpu'} 
-)
+embeddings = FastEmbedEmbeddings(model_name="BAAI/bge-small-en-v1.5")
 if os.path.exists(index_path):
     vectorstore = FAISS.load_local(
         index_path, 

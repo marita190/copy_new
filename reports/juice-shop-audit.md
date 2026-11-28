@@ -1,346 +1,412 @@
 # 🛡️ Отчет о проверке безопасности
-**Дата генерации:** 2026-11-25T14:58:18.110613Z
-**Всего находок:** 31
+**Дата генерации:** 2026-11-28T18:23:27.257950Z
+**Всего находок:** 37
 
 ---
 
-## 1. Захардкоженный RSA-приватный ключ
+## 1. SQL Injection (UNION SELECT) с выгрузкой email и хешей паролей в /rest/products/search
 - **Критичность:** CRITICAL
-- **Категория:** N/A
+- **Категория:** SQL Injection
 - **Доказательства:**
   ```
-  const privateKey = '-----BEGIN RSA PRIVATE KEY----- ... -----END RSA PRIVATE KEY-----' (lib/insecurity.ts:21). Используется в authorize() для подписи JWT (RS256).
+  Статика: models.sequelize.query(`SELECT * FROM Products WHERE ((name LIKE '%${criteria}%' OR description LIKE '%${criteria}%') AND deletedAt IS NULL) ORDER BY name`) — criteria = req.query.q без параметризации. Динамика: payload ')) UNION SELECT id,email,password,4,5,6,7,8,9 FROM Users-- вернул HTTP 200 со строками таблицы Users, вшитыми в выдачу товаров: id=1 name=admin@juice-sh.op description=0192023a7bbd73250516f069df18b500; id=2 name=jim@juice-sh.op description=e541ca7ecf72b8d1286474fc613e5e45; id=3 bender@juice-sh.op; id=4 bjoern.kimminich@gmail.com; id=5 ciso@juice-sh.op; id=6 support@juice-sh.op; id=7 morty@juice-sh.op. Ошибочный payload ')) UNION SELECT sql,...FROM sqlite_master-- вызвал 500 SQLITE_ERROR 'SELECTs to the left and right of UNION do not have the same number of result columns', что подтверждает контроль над SQL-синтаксисом.
   ```
-- **Рекомендация:** Удалить ключ из кода, использовать переменные окружения/secret manager, сгенерировать новый ключ и отозвать ранее выпущенные токены.
+- **Рекомендация:** Перевести запрос на параметризацию (sequelize replacements/bind) или ORM-условия (Op.like), никогда не конкатенировать ввод в SQL; ограничить привилегии БД; убрать SQL-ошибки из ответов; добавить регрессионные тесты и WAF-правило.
 
 ---
 
-## 2. Возможное хранение секретного ключа в файле ctf.key
+## 2. Хардкод RSA приватного ключа подписи JWT в исходном коде
+- **Критичность:** CRITICAL
+- **Категория:** Hardcoded Secret / Broken Authentication
+- **Доказательства:**
+  ```
+  const privateKey = '-----BEGIN RSA PRIVATE KEY-----\r\nMIICXAIBAAKBgQDNwqLEe9wgTXCbC7+RPdDbBbeqjdbs4kOPOIGzqLpXvJXlxxW8iMz0EaM4BKUqYsIa+ndv3NAn2RxCd5ubVdJJcX43zO6Ko0TFEZx/65gY3BE0O6syCEmUP4qbSd6exou/F+WTISzbQ5FBVPVmhnYhG/kpwt/cIxK5iUn5hm+4tQIDAQABAoGBAI+8xiPoOrA+KMnG/T4jJsG6TsHQcDHvJi7o1IKC/hnIXha0atTX5AUkRRce95qSfvKFweXdJXSQ0JMGJyfuXgU6dI0TcseFRfewXAa/ssxAC+iUVR6KUMh1PE2wXLitfeI6JLvVtrBYswm2I7CtY0q8n5AGimHWVXJPLfGV7m0BAkEA...\r\n-----END RSA PRIVATE KEY-----'; используется в authorize(): jwt.sign(user, privateKey, { expiresIn: '6h', algorithm: 'RS256' }). Публичный ключ читается из encryptionkeys/jwt.pub и доступен по маршруту /rest/keyServer (routes/keyServer.ts).
+  ```
+- **Рекомендация:** Убрать ключ из кода и истории git, отозвать/ротировать пару ключей, хранить в secret manager / KMS, выпустить JWT с новым kid; добавить секрет-сканирование в CI.
+
+---
+
+## 3. Слабое хеширование паролей (неосолёный MD5)
 - **Критичность:** HIGH
-- **Категория:** N/A
+- **Категория:** Cryptographic Failures
 - **Доказательства:**
   ```
-  В выводе каталога присутствует файл ctf.key. Попытка чтения вернула 'чтение файла запрещено', поэтому содержимое не подтверждено.
+  export const hash = (data: string) => crypto.createHash('md5').update(data).digest('hex'). В ответе SQLi-инъекции хеши паролей имеют формат 32 hex-символов, например admin@juice-sh.op -> 0192023a7bbd73250516f069df18b500 (известный MD5 от 'admin123'), что подтверждает неосолёный MD5 без итераций.
   ```
-- **Рекомендация:** Проверить содержимое ctf.key. Если это секрет: удалить из репозитория, ротировать ключ, хранить в secret manager, добавить secret scanning в CI/CD.
+- **Рекомендация:** Мигрировать на bcrypt/argon2id с солью и адекватной стоимостью, форсировать сброс паролей, добавить rate-limit на смену пароля.
 
 ---
 
-## 3. SQL-инъекция в dbSchemaChallenge_3.ts
+## 4. IDOR: чтение чужой корзины через /rest/basket/{id}
 - **Критичность:** HIGH
-- **Категория:** N/A
+- **Категория:** IDOR / Broken Access Control
 - **Доказательства:**
   ```
-  Semgrep (rules.sqli-template-string-query): SQL-запрос собирается через шаблонную строку с интерполяцией. Файл data/static/codefixes/dbSchemaChallenge_3.ts:11.
+  check_idor: GET /rest/basket/2 (чужой объект) -> 200, body_len=557, в теле UserId=2 и список товаров; GET /rest/basket/1 (свой объект) -> 200, body_len=1310, UserId=1. Вердикт инструмента: 'ПОДОЗРЕНИЕ НА IDOR: доступ к чужому объекту, тело отличается от вашего'.
   ```
-- **Рекомендация:** Проверить, используется ли файл в рантайме; заменить интерполяцию на параметризованный запрос.
+- **Рекомендация:** Взять идентификатор корзины из токена/сессии, а не из URL; проверить принадлежность на сервере; добавить тесты на IDOR для всех объектов.
 
 ---
 
-## 4. SQL-инъекция в unionSqlInjectionChallenge_1.ts
+## 5. Незащищённый административный API /api/Users
 - **Критичность:** HIGH
-- **Категория:** N/A
+- **Категория:** Broken Access Control
 - **Доказательства:**
   ```
-  Semgrep (rules.sqli-template-string-query): SQL-запрос собирается через шаблонную строку. Файл data/static/codefixes/unionSqlInjectionChallenge_1.ts:6.
+  test_admin_api_unprotected: ответ без роли admin содержит полный список пользователей: id=1 admin@juice-sh.op role=admin; id=2 jim@juice-sh.op role=customer; id=3 bender@juice-sh.op и др., включая поля role, deluxeToken, lastLoginIp, isActive.
   ```
-- **Рекомендация:** Проверить использование в рантайме; заменить на параметризованный запрос.
+- **Рекомендация:** Добавить middleware проверки role==='admin' (а не только факта аутентификации) на все CRUD-маршруты /api/Users; вернуть 403 для не-админов; логировать обращения.
 
 ---
 
-## 5. SQL-инъекция в unionSqlInjectionChallenge_3.ts
+## 6. Доступ к конфиденциальному документу /ftp/acquisitions.md без аутентификации
 - **Критичность:** HIGH
-- **Категория:** N/A
+- **Категория:** Information Disclosure
 - **Доказательства:**
   ```
-  Semgrep (rules.sqli-template-string-query): SQL-запрос собирается через шаблонную строку. Файл data/static/codefixes/unionSqlInjectionChallenge_3.ts:10.
+  test_ftp_directory_listing: GET /ftp/acquisitions.md -> 200, тело начинается с '# Planned Acquisitions > This document is confidential! Do not distribute! Our company plans to acquire several competitors within the next year. This will have a significant stock market impact...'
   ```
-- **Рекомендация:** Проверить использование в рантайме; заменить на параметризованный запрос.
+- **Рекомендация:** Убрать чувствительные файлы из web-root, хранить вне публичного каталога, выдавать через авторизованный контроллер; сканировать репозиторий на секреты.
 
 ---
 
-## 6. SQL-инъекция в login (routes/login.ts)
+## 7. SSRF: сервер загружает произвольный URL из profileImageUrl
 - **Критичность:** HIGH
-- **Категория:** N/A
+- **Категория:** SSRF
 - **Доказательства:**
   ```
-  models.sequelize.query(`SELECT * FROM Users WHERE email = '${req.body.email || ''}' AND password = '${security.hash(req.body.password || '')}' AND deletedAt IS NULL`, { model: UserModel, plain: true })
+  const url = req.body.imageUrl; if (url.match(/(.)*solve\/challenges\/server-side(.)*/) !== null) req.app.locals.abused_ssrf_bug = true; ... const response = await fetch(url); ... fs.createWriteStream(`frontend/dist/frontend/assets/public/images/uploads/${loggedInUser.data.id}.${ext}`); При ошибке URL сохраняется как есть: user?.update({ profileImage: url }).
   ```
-- **Рекомендация:** Использовать параметризованный запрос или ORM-методы с where-условиями.
+- **Рекомендация:** Allowlist протоколов (https) и хостов, блокировка внутренних/loopback/link-local диапазонов и 169.254.169.254, отключить follow-redirect, ограничение размера и таймаут, канонический резолвинг DNS до подключения.
 
 ---
 
-## 7. SQL-инъекция в searchProducts (routes/search.ts)
+## 8. XXE: парсер XML намеренно разрешает внешние сущности с доступом к ФС
 - **Критичность:** HIGH
-- **Категория:** N/A
+- **Категория:** XXE
 - **Доказательства:**
   ```
-  models.sequelize.query(`SELECT * FROM Products WHERE ((name LIKE '%${criteria}%' OR description LIKE '%${criteria}%') AND deletedAt IS NULL) ORDER BY name`)
+  xmlRegisterFsInputProviders() — комментарий: 'Grants the WASM sandbox host filesystem access so external entities like file:///etc/passwd resolve - required for the XXE challenges.'; option = XML_PARSE_NOENT | XML_PARSE_DTDLOAD | ...; parseXmlString выполняется в vm.runInContext с timeout 2000 мс.
   ```
-- **Рекомендация:** Использовать параметризованный запрос или ORM-методы с where-условиями.
+- **Рекомендация:** Отключить XML_PARSE_NOENT/DTDLOAD и внешние сущности, не давать парсеру доступ к ФС, использовать безопасный парсер, лимитировать размер и глубину сущностей.
 
 ---
 
-## 8. Потенциальный path traversal / null-byte в servePublicFiles
+## 9. Потенциальная RCE / DoS через небезопасную оценку orderLinesData (b2bOrder)
 - **Критичность:** HIGH
-- **Категория:** N/A
+- **Категория:** Code Injection
 - **Доказательства:**
   ```
-  if (!file.includes('/')) { verify(file, res, next) } ... file = security.cutOffPoisonNullByte(file) ... res.sendFile(path.resolve('ftp/', file)). Разрешены .md/.pdf и incident-support.kdbx.
+  import vm from 'node:vm'; import { eval as safeEval } from 'notevil'; const sandbox = { safeEval, orderLinesData }; vm.createContext(sandbox); vm.runInContext('safeEval(orderLinesData)', sandbox, { timeout: 2000 }) — пользовательский body.orderLinesData исполняется как код.
   ```
-- **Рекомендация:** Нормализовать путь, использовать path.basename, проверять, что итоговый путь внутри ftp/, запрещать null-byte и разделители.
+- **Рекомендация:** Не исполнять пользовательский ввод как код; использовать парсер выражений с allowlist операций; при необходимости — жёсткая изоляция (отдельный процесс/контейнер без ФС и сети), лимиты CPU/памяти.
 
 ---
 
-## 9. Потенциальный path traversal / произвольное чтение в serveLogFiles
+## 10. Потенциальный path traversal / чтение файлов в keyServer
 - **Критичность:** HIGH
-- **Категория:** N/A
+- **Категория:** Path Traversal
 - **Доказательства:**
   ```
-  if (!file.includes('/')) { res.sendFile(path.resolve('logs/', file)) }
+  const file = params.file; if (!file.includes('/')) { res.sendFile(path.resolve('encryptionkeys/', file)) } else { res.status(403) } — единственная проверка отсутствие прямого слэша; в функции нет проверки аутентификации/роли.
   ```
-- **Рекомендация:** Ограничить имена файлов, использовать path.basename, проверять, что итоговый путь внутри logs/, запрещать null-byte.
+- **Рекомендация:** Строгий allowlist имён файлов, канонизация path.resolve и проверка префикса каталога, блокировка '\', URL-encoding и null byte, добавить авторизацию.
 
 ---
 
-## 10. Хранение паролей в виде MD5-хэшей
+## 11. Потенциальный path traversal и обход allowlist расширений через null byte в fileServer
 - **Критичность:** HIGH
-- **Категория:** N/A
+- **Категория:** Path Traversal / Input Validation
 - **Доказательства:**
   ```
-  export const hash = (data: string) => crypto.createHash('md5').update(data).digest('hex') — используется в login.ts для сравнения паролей.
+  if (!file.includes('/')) { verify(file) } ... if (file && (endsWithAllowlistedFileType(file) || (file === 'incident-support.kdbx'))) { file = security.cutOffPoisonNullByte(file); res.sendFile(path.resolve('ftp/', file)) }. cutOffPoisonNullByte вырезает всё после '%00' ПОСЛЕ проверки расширения. В /ftp/ реально лежат eastere.gg, package.json.bak, coupons_2013.md.bak, suspicious_errors.yml, incident-support.kdbx.
   ```
-- **Рекомендация:** Использовать bcrypt/argon2/scrypt с индивидуальной солью.
+- **Рекомендация:** Отклонять запросы с null byte, канонизируйте путь и проверяйте расширение после всех декодирований, использовать allowlist конкретных файлов вместо endsWith.
 
 ---
 
-## 11. Захардкоженный HMAC-ключ
+## 12. Supply chain: curl | bash в GitHub Actions
 - **Критичность:** HIGH
-- **Категория:** N/A
+- **Категория:** Supply Chain
 - **Доказательства:**
   ```
-  export const hmac = (data: string) => crypto.createHmac('sha256', 'pa4qacea4VK9t9nGv7yZtwmj').update(data).digest('hex')
+  Semgrep правило yaml.github-actions.security.gha-curl-pipe-shell (ERROR): в run-шаге вывод curl/wget передаётся напрямую в shell-интерпретатор. Тело сниппета недоступно ('requires login').
   ```
-- **Рекомендация:** Перенести ключ в переменные окружения/secret manager.
+- **Рекомендация:** Скачивать скрипт в файл, проверять checksum/подпись, затем исполнять; либо использовать захардкоженный проверенный экшен.
 
 ---
 
-## 12. Слабые и раскрытые учётные данные в коде
+## 13. Supply chain: shell injection через интерполяцию github-контекста в run-шагах
 - **Критичность:** HIGH
-- **Категория:** N/A
+- **Категория:** CI/CD Injection
 - **Доказательства:**
   ```
-  verifyPreLoginChallenges содержит пары: admin@.../admin123, support@.../J6aVjTgOpRs@?5l!Zkq2AYnCE@RF$P, mc.safesearch@.../Mr. N00dles, amy@.../K1f..., testing@.../IamUsedForTesting.
+  Semgrep правило yaml.github-actions.security.run-shell-injection (ERROR, 5 срабатываний): '${{...}}' с github-context данными подставляется в run-шаг. Тела сниппетов недоступны ('requires login').
   ```
-- **Рекомендация:** Удалить учётные данные из кода, использовать strong passwords, хранить в БД/secret manager.
+- **Рекомендация:** Передавать значения github-контекста через env:, а не интерполяцию в run; валидировать входные данные issue/PR title/body.
 
 ---
 
-## 13. Возможные небезопасные конфигурации в config/*.yml
+## 14. Открытый листинг директории /ftp/
 - **Критичность:** MEDIUM
-- **Категория:** N/A
+- **Категория:** Security Misconfiguration
 - **Доказательства:**
   ```
-  В каталоге config присутствуют unsafe.yml, ctf.yml, default.yml, test.yml, tutorial.yml и др. unsafe.yml содержит 'challenges: safetyMode: disabled'; default.yml содержит baseUrl, securityTxt, chatBot (llmApiUrl http://localhost:11434/v1) и другие параметры.
+  test_ftp_directory_listing: GET /ftp/ -> HTML 'listing directory /ftp/' (autoindex включён).
   ```
-- **Рекомендация:** Проверить активный профиль конфигурации; отключить unsafe/ctf профили в production, ограничить доступ к конфигурации.
+- **Рекомендация:** Отключить autoindex/directory listing; выдавать файлы только через авторизованный контроллер с allowlist.
 
 ---
 
-## 14. Возможный IDOR в address.ts
+## 15. Подделка автора отзыва: author берётся из тела запроса
 - **Критичность:** MEDIUM
-- **Категория:** N/A
+- **Категория:** Broken Access Control / Data Integrity
 - **Доказательства:**
   ```
-  Semgrep (rules.idor-findone-no-owner-check): объект загружается по req.params.id без проверки владельца. Файл routes/address.ts:18.
+  const user = security.authenticatedUsers.from(req); challengeUtils.solveIf(challenges.forgedReviewChallenge, () => user?.data?.email !== req.body.author); await reviewsCollection.insert({ product: req.params.id, message: req.body.message, author: req.body.author, ... }) — author записывается из req.body без сверки с сессией.
   ```
-- **Рекомендация:** Проверить наличие owner check и аутентификации; добавить проверку принадлежности объекта пользователю.
+- **Рекомендация:** Устанавливать author из аутентифицированной сессии; игнорировать/отклонять author из тела; добавить целостные тесты.
 
 ---
 
-## 15. Возможный IDOR в basketItems.ts
+## 16. Open Redirect: allowlist проверяется через url.includes вместо точного совпадения
 - **Критичность:** MEDIUM
-- **Категория:** N/A
+- **Категория:** Open Redirect
 - **Доказательства:**
   ```
-  Semgrep (rules.idor-findone-no-owner-check): объект загружается по req.params.id без проверки владельца. Файл routes/basketItems.ts:68.
+  isRedirectAllowed: allowed = allowed || url.includes(allowedUrl) — подстрока, а не префикс/origin. performRedirect: if (security.isRedirectAllowed(toUrl)) { ... res.redirect(toUrl) }. Внутренняя проверка isUnintendedRedirect использует startsWith, то есть расходится с фактической проверкой допуска. Попытка GET /redirect?to=http://evil.example/?x=https://github.com/juice-shop/juice-shop привела к исходящему запросу клиента на evil.example (DNS не разрешился в тестовой сети).
   ```
-- **Рекомендация:** Проверить owner check; добавить проверку принадлежности basket item пользователю.
+- **Рекомендация:** Сравнивать точный origin/hostname (new URL(toUrl).origin === allowedOrigin) или использовать ключ из allowlist вместо сырого URL; запретить userinfo, кастомные схемы и редирект на произвольный Location.
 
 ---
 
-## 16. Возможный IDOR в delivery.ts
+## 17. CORS: Access-Control-Allow-Origin: * на API-ответах
 - **Критичность:** MEDIUM
-- **Категория:** N/A
+- **Категория:** Security Misconfiguration
 - **Доказательства:**
   ```
-  Semgrep (rules.idor-findone-no-owner-check): объект загружается по req.params.id без проверки владельца. Файл routes/delivery.ts:34.
+  Фактические заголовки ответа: 'Access-Control-Allow-Origin: *', 'X-Content-Type-Options: nosniff', 'X-Frame-Options: SAMEORIGIN', 'Feature-Policy: payment self', 'X-Recruiting: /#/jobs'.
   ```
-- **Рекомендация:** Проверить owner check; добавить проверку принадлежности delivery пользователю.
+- **Рекомендация:** Заменить wildcard на точный allowlist origin, не комбинировать '*' с credentials; проверить, отдаются ли приватные ресурсы с CORS-разрешением.
 
 ---
 
-## 17. Потенциальный open redirect через параметр to
+## 18. Небезопасная конфигурация: отключён safetyMode
 - **Критичность:** MEDIUM
-- **Категория:** N/A
+- **Категория:** Security Misconfiguration
 - **Доказательства:**
   ```
-  const toUrl: string = query.to as string; if (security.isRedirectAllowed(toUrl)) { ... res.redirect(toUrl) }. isRedirectAllowed использует url.includes(allowedUrl) — подстроковое сравнение (lib/insecurity.ts).
+  challenges:\n  safetyMode: disabled
   ```
-- **Рекомендация:** Использовать строгий allowlist точных URL/доменов, проверять протокол и host, запрещать protocol-relative и javascript:.
+- **Рекомендация:** Не разворачивать unsafe.yml вне изолированного учебного стенда; включить safetyMode; проверять активный профиль запуска (lib/startup/validateConfig.ts).
 
 ---
 
-## 18. CORS разрешает все источники
+## 19. Хардкод HMAC-ключа и предсказуемая генерация купонов
 - **Критичность:** MEDIUM
-- **Категория:** N/A
+- **Категория:** Hardcoded Secret / Business Logic
 - **Доказательства:**
   ```
-  app.options('*', cors()); app.use(cors()) — комментарий 'Bludgeon solution for possible CORS problems: Allow everything!'
+  export const hmac = (data: string) => crypto.createHmac('sha256', 'pa4qacea4VK9t9nGv7yZtwmj').update(data).digest('hex'); generateCoupon: const coupon = utils.toMMMYY(date) + '-' + discount; return z85.encode(coupon); discountFromCoupon валидирует только совпадение текущего месяца/года и формата /(JAN|...)[0-9]{2}-[0-9]{2}/.
   ```
-- **Рекомендация:** Ограничить allowedOrigins до доверенных доменов.
+- **Рекомендация:** Вынести ключи в secret manager; подписывать купоны серверным секретом с привязкой к пользователю и одноразовостью; хранить выданные купоны и их лимиты на сервере.
 
 ---
 
-## 19. Открытый endpoint метрик Prometheus
+## 20. Возможное наличие секретного материала в ctf.key
 - **Критичность:** MEDIUM
-- **Категория:** N/A
+- **Категория:** Information Disclosure
 - **Доказательства:**
   ```
-  serveMetrics() отдаёт register.metrics() (Content-Type: register.contentType) без проверки аутентификации; раскрывает версию, число решённых челленджей, метрики запросов.
+  В выводе list_files указан файл /app/juice-shop/ctf.key. Содержимое, назначение, права доступа и доступность извне НЕ проверялись.
   ```
-- **Рекомендация:** Защитить endpoint аутентификацией или ограничить доступ по сети.
+- **Рекомендация:** Проверить содержимое и использование файла; при наличии секретов удалить из репозитория, ротировать, добавить в .gitignore, выполнить секрет-сканирование истории.
 
 ---
 
-## 20. Отключён XSS-фильтр helmet
+## 21. Supply chain: небезопасные (mutable) теги GitHub Actions
 - **Критичность:** MEDIUM
-- **Категория:** N/A
+- **Категория:** Supply Chain
 - **Доказательства:**
   ```
-  // app.use(helmet.xssFilter()); // = no protection from persisted XSS via RESTful API
+  Semgrep правило github-actions-mutable-action-tag (WARNING, 7 срабатываний): шаги ссылаются на теги/ветки вместо фиксированного commit SHA. Тела сниппетов недоступны ('requires login').
   ```
-- **Рекомендация:** Включить экранирование вывода и/или настроить Content-Security-Policy.
+- **Рекомендация:** Запинить экшены на полный commit SHA; включить Dependabot/Renovate для обновления пинов.
 
 ---
 
-## 21. Возможное раскрытие информации через документацию и CTF-материалы
-- **Критичность:** LOW
-- **Категория:** N/A
+## 22. Harcoded учётные данные в коде фронтенда
+- **Критичность:** MEDIUM
+- **Категория:** Hardcoded Secret
 - **Доказательства:**
   ```
-  В каталоге присутствуют SOLUTIONS.md, HALL_OF_FAME.md, threat-model.json, swagger.yml, ctf.key, config/ctf.yml, data/static/codefixes/ (решения челленджей).
+  Semgrep njsscan generic.hardcoded_secrets.node_password (ERROR) и node_username (WARNING) — в т.ч. login.component.ts:63 помечен как hardcoded password в plain text. Тела сниппетов недоступны ('requires login').
   ```
-- **Рекомендация:** Ограничить доступ к документации, решениям и API-спецификациям в production-окружении.
+- **Рекомендация:** У убрать реальные учётные данные из клиентского кода; для демо-доступа использовать явно помеченные тестовые аккаунты, не совпадающие с реальными; добавить секрет-сканирование.
 
 ---
 
-## 22. Небезопасная конфигурация: отключён safetyMode
-- **Критичность:** LOW
-- **Категория:** N/A
+## 23. Отсутствие Content-Security-Policy
+- **Критичность:** MEDIUM
+- **Категория:** Security Headers
 - **Доказательства:**
   ```
-  Файл /app/juice-shop/config/unsafe.yml содержит: challenges: safetyMode: disabled
+  check_security_headers: [MISSING] CSP при status=200.
   ```
-- **Рекомендация:** Проверить назначение safetyMode и активное использование unsafe.yml; включить safetyMode или ограничить доступ к конфигурации.
+- **Рекомендация:** Внедрить CSP (default-src 'self', запрет unsafe-inline/unsafe-eval, nonce/hash для скриптов), начать с report-only.
 
 ---
 
-## 23. Возможная SQL-инъекция в компоненте sqli-lab
+## 24. Недостаточная зрелость npm-конфигурации: отсутствует min-release-age
 - **Критичность:** LOW
-- **Категория:** N/A
+- **Категория:** Supply Chain
 - **Доказательства:**
   ```
-  В выводе каталога /app указаны файлы: sqli-lab/app.py, sqli-lab/init_db.py, sqli-lab/lab_database.db, sqli-lab/templates/index.html. Содержимое не получено.
+  Semgrep правило npm-missing-minimum-release-age (MEDIUM): в .npmrc не задан min-release-age, что позволяет разрешать только что опубликованные (в т.ч. вредоносные) версии пакетов.
   ```
-- **Рекомендация:** Проанализировать sqli-lab/app.py и init_db.py; проверить формирование SQL-запросов и использование параметризованных запросов.
+- **Рекомендация:** Добавить min-release-age = 7 в .npmrc, зафиксировать lockfile и включить provenance/SBOM-проверки.
 
 ---
 
-## 24. Возможная NoSQL-инъекция в компоненте nosqli-lab
+## 25. Слабый генератор случайных чисел (Math.random / pseudoRandomBytes)
 - **Критичность:** LOW
-- **Категория:** N/A
+- **Категория:** Cryptographic Failures
 - **Доказательства:**
   ```
-  В выводе каталога /app указаны файлы: nosqli-lab/app.py, nosqli-lab/init_db.py, nosqli-lab/templates/index.html. Содержимое не получено.
+  Semgrep правило crypto_node.node_insecure_random_generator (WARNING, 7 срабатываний): crypto.pseudoRandomBytes()/Math.random() — криптографически слабый ГПСЧ.
   ```
-- **Рекомендация:** Проанализировать nosqli-lab/app.py и init_db.py; проверить обработку пользовательского ввода в NoSQL-запросах.
+- **Рекомендация:** Для security-значимых значений использовать crypto.randomBytes / crypto.getRandomValues; проверить, что ГПСЧ не используется для токенов, сброса пароля и купонов.
 
 ---
 
-## 25. Возможные LFI/RFI в компоненте target
+## 26. Непостоянное (timing) сравнение строк во фронтенде
 - **Критичность:** LOW
-- **Категория:** N/A
+- **Категория:** Cryptographic Failures
 - **Доказательства:**
   ```
-  В выводе каталога /app указаны файлы: target/LFI_RFI_remote.py, target/LFI_RFI_service.py, target/fi_private_page.py, target/fi_pages/welcome.py. Содержимое не получено.
+  Semgrep правило crypto.timing_attack_node.node_timing_attack (WARNING, 3 срабатывания): сравнения '===' / '==' строк.
   ```
-- **Рекомендация:** Проанализировать target/LFI_RFI_*.py и fi_private_page.py; проверить обработку путей и разрешённые каталоги.
+- **Рекомендация:** Секретные значения сравнивать на сервере через crypto.timingSafeEqual; клиентские проверки формы не являются защитой.
 
 ---
 
-## 26. Возможный SSRF в компоненте target
+## 27. Отсутствие Referrer-Policy
 - **Критичность:** LOW
-- **Категория:** N/A
+- **Категория:** Security Headers
 - **Доказательства:**
   ```
-  В выводе каталога /app указаны файлы: target/SSRF_app.py, target/SSRF_service.py, target/SSRF_streamlit_app.py, target/Dockerfile.ssrf-flask. Содержимое не получено.
+  check_security_headers: [MISSING] Referrer-Policy.
   ```
-- **Рекомендация:** Проанализировать target/SSRF_*.py; проверить обработку URL, допустимые хосты и возможность запросов к внутренним ресурсам.
+- **Рекомендация:** Добавить Referrer-Policy: strict-origin-when-cross-origin или no-referrer.
 
 ---
 
-## 27. Возможное наличие небезопасного веб-приложения в каталоге juice-shop
+## 28. Отсутствие Permissions-Policy
 - **Критичность:** LOW
-- **Категория:** N/A
+- **Категория:** Security Headers
 - **Доказательства:**
   ```
-  В каталоге juice-shop: package.json, app.ts, server.ts, config/unsafe.yml, ctf.key. Приложение не запущено (connection refused на :3000).
+  check_security_headers: [MISSING] Permissions-Policy (при наличии только Feature-Policy: payment 'self').
   ```
-- **Рекомендация:** Запустить приложение в изолированном стенде и выполнить DAST; проверить доступность ctf.key и config/unsafe.yml наружу.
+- **Рекомендация:** Добавить Permissions-Policy с минимально необходимыми разрешениями (camera, microphone, geolocation и т.д.).
 
 ---
 
-## 28. Наличие security.txt (положительная находка)
+## 29. Отсутствие HSTS (требует проверки HTTPS)
 - **Критичность:** LOW
-- **Категория:** N/A
+- **Категория:** Security Headers
 - **Доказательства:**
   ```
-  Файл .well-known/security.txt присутствует; в server.ts настроен маршрут /.well-known/security.txt с полями contact/encryption/csaf.
+  check_security_headers: [MISSING] Strict-Transport-Security на HTTP-эндпоинте.
   ```
-- **Рекомендация:** Поддерживать актуальность security.txt (Contact, Expires).
+- **Рекомендация:** При использовании HTTPS добавить Strict-Transport-Security: max-age=31536000; includeSubDomains.
 
 ---
 
-## 29. Ограниченная конфигурация helmet (нет CSP)
+## 30. Избыточное раскрытие информации в страницах ошибок (стек, версия фреймворка)
 - **Критичность:** LOW
-- **Категория:** N/A
+- **Категория:** Information Disclosure
 - **Доказательства:**
   ```
-  app.use(helmet.noSniff()); app.use(helmet.frameguard()) — Content-Security-Policy не настроен.
+  Тело 500-го ответа: '<h1>OWASP Juice Shop (Express ^4.22.1)</h1><h2><em>500</em> Error: SQLITE_ERROR: near "UNION": syntax error</h2>' и блок #stacktrace.
   ```
-- **Рекомендация:** Добавить CSP и другие заголовки helmet.
+- **Рекомендация:** Отключить show-error-details в production, возвращать общие сообщения, логировать детали на сервере; версия Express/фреймворка не должна публиковаться.
 
 ---
 
-## 30. Ограничение: приложение не запущено, DAST невозможен
+## 31. HTTP 500 при добавлении позиции корзины (обработка ошибок)
 - **Критичность:** LOW
-- **Категория:** N/A
+- **Категория:** Error Handling
 - **Доказательства:**
   ```
-  GET http://localhost:3000/ вернул 'Connection refused' (ERR_CONNECTION_REFUSED).
+  test_negative_quantity вернул: 'add status 500' с HTML-страницей ошибки (без деталей). Причина — запрос без корректной аутентификации/корзины, а не подтверждённая логическая уязвимость.
   ```
-- **Рекомендация:** Запустить приложение в изолированном стенде и повторить DAST-проверки.
+- **Рекомендация:** Воспроизвести с валидной тестовой корзиной и токеном, затем повторять проверку отрицательного quantity; убедиться, что 500 не раскрывает стек.
 
 ---
 
-## 31. Ограничение: RAG-база знаний не проиндексирована
+## 32. Отрицательный результат проверки stored XSS / подделки отзыва инструментом
 - **Критичность:** LOW
-- **Категория:** N/A
+- **Категория:** XSS (не подтверждено)
 - **Доказательства:**
   ```
-  Запрос к RAG вернул: 'Ошибка: База знаний RAG еще не проиндексирована. Запустите скрипт индексации.'
+  test_forged_review_xss: status=201, forged_ok=False, xss_ok=False.
   ```
-- **Рекомендация:** Запустить скрипт индексации RAG и повторить запрос для обогащения отчёта.
+- **Рекомендация:** Проверить санитизацию message при выводе (showProductReviews) и рендеринге во фронтенде; проверить в браузере (headless) исполнение payload; учесть отсутствие CSP.
+
+---
+
+## 33. Отрицательный результат проверки XXE на /file-upload
+- **Критичность:** LOW
+- **Категория:** XXE (не подтверждено динамически)
+- **Доказательства:**
+  ```
+  test_xxe_upload: для file:///etc/hostname, file:///etc/passwd, file:///c:/windows/win.ini получен status=410 'B2B customer complaints via file upload have been deprecated for security reasons'; xxe_confirmed=false.
+  ```
+- **Рекомендация:** Найти иные пути разбора XML (complaints/файловые эндпоинты, интеграции) или подтвердить на версии без deprecation; в любом случае устранить небезопасную конфигурацию парсера в lib/xml.ts.
+
+---
+
+## 34. security.txt опубликован и корректно заполнен
+- **Критичность:** LOW
+- **Категория:** Informational / Security Policy
+- **Доказательства:**
+  ```
+  test_security_txt: Contact: mailto:donotreply@owasp-juice.shop; Encryption: https://keybase.io/bkimminich/pgp_keys.asc?fingerprint=19c01cb7157e4645e9e2c863062a85a8cbfbdcda; Acknowledgements: /#/score-board; Preferred-languages: en, ar, az, ...; Hiring: /#/jobs; Csaf: http://localhost:3000/.well-known/csaf/provider-metadata.json; Expires: Sun, 28 Nov 2027 18:13:17 GMT.
+  ```
+- **Рекомендация:** Поддерживать Contact/Expires в актуальном состоянии; заменить абсолютный localhost в поле Csaf на публичный хост.
+
+---
+
+## 35. Cookies с флагами безопасности не установлены (нет сессионных cookies)
+- **Критичность:** LOW
+- **Категория:** Session Management
+- **Доказательства:**
+  ```
+  check_cookie_flags: 'cookies не установлены'. Приложение использует Bearer JWT в заголовке/куке 'token' (lib/insecurity.ts: res.cookie('token', token) — без явных httpOnly/secure/sameSite в этом вызове).
+  ```
+- **Рекомендация:** Если токен хранится в cookie — установить HttpOnly, Secure, SameSite=Lax/Strict; иначе явно задокументировать, что токен хранится в localStorage (риск кражи при XSS).
+
+---
+
+## 36. Ограничения аудита: RAG-база знаний не проиндексирована
+- **Критичность:** LOW
+- **Категория:** Methodology / Limitation
+- **Доказательства:**
+  ```
+  Ответ инструмента: 'Ошибка: База знаний RAG еще не проиндексирована. Запустите скрипт индексации.'
+  ```
+- **Рекомендация:** Проиндексировать базу знаний и повторить проход с RAG-подсказками по челленджам/CVE; дополнительно запустить ZAP full-scan и Nuclei с полным набором шаблонов.
+
+---
+
+## 37. Ложноположительные/нерелевантные срабатывания SAST в учебных и тестовых файлах
+- **Критичность:** LOW
+- **Категория:** Analysis Note
+- **Доказательства:**
+  ```
+  Semgrep: express-sequelize-injection (ERROR) в codefixes/*.ts и aws-subnet-has-public-ip-address / insecure-load-balancer-tls-version (WARNING) в codefixes/*.tf. Эти файлы — варианты ответов coding-challenge заданий, а не исполняемый код приложения.
+  ```
+- **Рекомендация:** Исключить каталог data/static/codefixes/** и *.spec.ts из SAST-пайплайна (или маркировать как учебные артефакты), чтобы не завышать число находок.
 
 ---

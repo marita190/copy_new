@@ -15,12 +15,12 @@ if not NSU_TOKEN:
 MAX_REVISIONS = 2
 
 llm = ChatOpenAI(
-    model="Qwen3.8-27B", 
+    model="qwen3.8-flash-next", 
     api_key=NSU_TOKEN,
     base_url="https://deepcode.ci.nsu.ru/api",
     temperature=0,
     timeout=300,
-    max_retries=0,
+    max_retries=5,
 )
 
 def get_tools():

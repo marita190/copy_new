@@ -1,0 +1,396 @@
+{
+  "generated_at": "2026-11-28T17:34:24.817980Z",
+  "total": 39,
+  "findings": [
+    {
+      "title": "SQL-инъекция в форме аутентификации (обход авторизации)",
+      "severity": "CRITICAL",
+      "category": "SQL Injection",
+      "location": "http://juice-shop:3000/rest/user/login (POST, поля email/password)",
+      "evidence": "test_sqli_login: payload email=\"' OR 1=1--\", password=\"1234567890\" → status=200, sign=\"получен токен аутентификации\", тело содержит authentication.token. Пароль не проверялся.",
+      "status": "confirmed",
+      "description": "Пользовательский ввод в поле email попадает в SQL-запрос без параметризации, что позволяет обойти аутентификацию и войти под первым пользователем БД (admin@juice-sh.op, роль admin).",
+      "recommendation": "Использовать параметризованные запросы/ORM, валидировать email, не выдавать токен при некорректных учётных данных."
+    },
+    {
+      "title": "SQL-инъекция в поиске продуктов /rest/products/search (error-based + UNION)",
+      "severity": "CRITICAL",
+      "category": "SQL Injection",
+      "location": "http://juice-shop:3000/rest/products/search?q= | /app/juice-shop/routes/search.ts:23",
+      "evidence": "SAST (Semgrep, правило rules.sqli-template-string-query) указал на строку 23. Чтение кода подтвердило: models.sequelize.query(`SELECT * FROM Products WHERE ((name LIKE '%${criteria}%' OR description LIKE '%${criteria}%') AND deletedAt IS NULL) ORDER BY name`), где criteria = req.query.q. DAST: payload \")) UNION SELECT sql,... FROM sqlite_master--\" → HTTP 500 с текстом \"SQLITE_ERROR: SELECTs to the left and right of UNION do not have the same number of result columns\" — синтаксис инъекции исполняется, а SQL-движок и тип БД раскрываются.",
+      "status": "confirmed",
+      "description": "SAST и DAST совпали: ввод из query-параметра q конкатенируется в raw SQL. Ошибка SQLite доказывает контроль над синтаксисом запроса; при подборе числа колонок возможен UNION-дамп таблиц (в т.ч. Users) и схемы БД.",
+      "recommendation": "Перевести запрос на параметризацию (replacements/bind), экранировать LIKE-шаблоны, отключить вывод SQL-ошибок и stack trace в продакшене."
+    },
+    {
+      "title": "Незащищённый административный API /api/Users",
+      "severity": "HIGH",
+      "category": "Broken Access Control",
+      "location": "http://juice-shop:3000/api/Users",
+      "evidence": "test_admin_api_unprotected: ответ без роли admin начинается с {\"status\":\"success\",\"data\":[{\"id\":1,\"username\":\"\",\"email\":\"admin@juice-sh.op\",\"role\":\"admin\",... — возвращён полный список пользователей с email и ролями.",
+      "status": "confirmed",
+      "description": "Эндпоинт перечисления пользователей не требует роли admin, что даёт перечисление учётных записей и ролей для последующих атак.",
+      "recommendation": "Добавить проверку role === 'admin' в middleware; вернуть 403 для не-админов."
+    },
+    {
+      "title": "IDOR: чтение чужой корзины через /rest/basket/{id}",
+      "severity": "HIGH",
+      "category": "IDOR / BOLA",
+      "location": "http://juice-shop:3000/rest/basket/1 и /rest/basket/2",
+      "evidence": "check_idor (id_object=2, my_id=1) → verdict \"ПОДОЗРЕНИЕ НА IDOR\". Контрольная перепроверка под токеном обычного пользователя jim@juice-sh.op (payload: id=2, role=customer, bid=2): GET /rest/basket/1 вернул HTTP 200 с чужой корзиной {\"id\":1,\"UserId\":1,...} и списком её товаров (Apple Juice qty=2, Orange Juice qty=3, Eggfruit Juice qty=1); GET /rest/basket/2 вернул свою корзину (UserId=2). Доступ к чужому объекту получен без прав владельца.",
+      "status": "confirmed",
+      "description": "Эндпоинт корзины принимает идентификатор из URL и не сверяет Basket.UserId с аутентифицированным пользователем. Подтверждено чтение чужой корзины обычным клиентом; аналогичная логика опасна для оформления заказа от имени другого пользователя.",
+      "recommendation": "Проверять на сервере принадлежность корзины текущему пользователю (или использовать bid из токена), возвращать 403/404 для чужих id."
+    },
+    {
+      "title": "Пароли всех пользователей хранятся в открытом виде в users.yml",
+      "severity": "HIGH",
+      "category": "Insecure Credential Storage",
+      "location": "/app/juice-shop/data/static/users.yml",
+      "evidence": "read_file: email: admin / password: 'admin123'; email: jim / password: 'ncc-1701'; email: bender / password: 'OhG0dPlease1nsertLiquor!'; а также пароли support, ciso, morty и др.",
+      "status": "confirmed",
+      "description": "Статический файл данных содержит пароли (включая администраторские) в открытом виде. Файл лежит в репозитории и читается любым, кто получил доступ к коду или листингу.",
+      "recommendation": "Хранить только bcrypt/argon2-хеши с солью, удалить пароли из статических данных, сменить все скомпрометированные пароли."
+    },
+    {
+      "title": "Персональные данные и номера банковских карт в users.yml",
+      "severity": "HIGH",
+      "category": "Sensitive Data Exposure",
+      "location": "/app/juice-shop/data/static/users.yml",
+      "evidence": "read_file: cardNum: 4716190207394368 (exp 2/2081), 4024007105648108, 5107891722278705, 4716943969046208, 4815205605542754; адреса и мобильные номера Administrator, Jim, Bender, Bjoern Kimminich.",
+      "status": "confirmed",
+      "description": "PAN со сроками действия и PII хранятся в открытом виде в файле данных — нарушение требований к обработке платёжных данных.",
+      "recommendation": "Удалить PAN/PII из статических файлов, токенизировать платёжные данные, шифровать и ограничить доступ."
+    },
+    {
+      "title": "Хеш пароля и данные пользователя внутри JWT",
+      "severity": "HIGH",
+      "category": "Sensitive Data Exposure",
+      "location": "HTTP-ответ POST /rest/user/login (authentication.token)",
+      "evidence": "Декодированный payload JWT содержит поле \"password\":\"e541ca7ecf72b8d1286474fc613e5e45\" (32 hex-символа), а также email, id, role, deluxeToken, totpSecret, lastLoginIp.",
+      "status": "confirmed",
+      "description": "JWT подписан, но не зашифрован: любой получатель токена извлекает хеш пароля и скрытые поля (включая totpSecret), что открывает офлайн-подбор пароля и подрывает 2FA.",
+      "recommendation": "Минимизировать claims (sub/id, bid, role, iat, exp); удалить password и totpSecret из токена."
+    },
+    {
+      "title": "Доступ к конфиденциальному документу /ftp/acquisitions.md без аутентификации",
+      "severity": "HIGH",
+      "category": "Information Disclosure",
+      "location": "http://juice-shop:3000/ftp/acquisitions.md",
+      "evidence": "test_ftp_directory_listing: тело начинается с \"# Planned Acquisitions ... > This document is confidential! Do not distribute!\" — документ о планируемых поглощениях доступен анонимно.",
+      "status": "confirmed",
+      "description": "Конфиденциальный внутренний документ опубликован в web-root без авторизации.",
+      "recommendation": "Убрать чувствительные файлы из web-root, ограничить доступ к /ftp/."
+    },
+    {
+      "title": "Возможный IDOR в эндпоинтах адресов (UserId берётся из тела запроса)",
+      "severity": "HIGH",
+      "category": "IDOR",
+      "location": "/app/juice-shop/routes/address.ts:12,18,29",
+      "evidence": "read_file: findAll({ where: { UserId: req.body.UserId } }); findOne({ where: { id: req.params.id, UserId: req.body.UserId } }); destroy({ where: { id: req.params.id, UserId: req.body.UserId } }).",
+      "status": "requires_verification",
+      "description": "Фильтр по владельцу строится из значения UserId, которое передаёт сам клиент. Если middleware не перезаписывает req.body.UserId значением из токена, возможен чтение и удаление чужих адресов. Динамическая эксплуатация не проверялась.",
+      "recommendation": "Брать UserId только из аутентификационного контекста (req.auth), игнорировать UserId из тела; добавить тесты на чужие id."
+    },
+    {
+      "title": "Открытый листинг директории /ftp/",
+      "severity": "MEDIUM",
+      "category": "Security Misconfiguration",
+      "location": "http://juice-shop:3000/ftp/",
+      "evidence": "test_ftp_directory_listing: <title>listing directory /ftp/</title>, видны имена файлов (acquisitions.md, coupons_2013.md.bak, incident-support.kdbx, suspicious_errors.yml и др.).",
+      "status": "confirmed",
+      "description": "Включён directory listing, раскрывающий перечень файлов, включая резервные копии и хранилище паролей.",
+      "recommendation": "Отключить autoindex; выдавать файлы только по явным разрешённым путям."
+    },
+    {
+      "title": "Отсутствует заголовок Content-Security-Policy",
+      "severity": "MEDIUM",
+      "category": "Missing Security Header",
+      "location": "http://juice-shop:3000/",
+      "evidence": "check_security_headers: [MISSING] CSP (при этом X-Frame-Options: SAMEORIGIN и X-Content-Type-Options: nosniff присутствуют).",
+      "status": "confirmed",
+      "description": "Отсутствие CSP снимает основной барьер против XSS-векторов, которые в этом приложении присутствуют (поиск, track-order, отзывы).",
+      "recommendation": "Настроить CSP с 'self' для script-src и запретом javascript: URI."
+    },
+    {
+      "title": "Ответы на секретные вопросы в открытом виде в users.yml",
+      "severity": "MEDIUM",
+      "category": "Insecure Credential Storage",
+      "location": "/app/juice-shop/data/static/users.yml",
+      "evidence": "read_file: securityQuestion id 2 answer '@xI98PxDO+06!'; id 1 answer 'Samuel'; id 10 answer \"Stop'n'Drop\".",
+      "status": "confirmed",
+      "description": "Ответы на секретные вопросы не хешированы, что обесценивает их как фактор восстановления пароля.",
+      "recommendation": "Хешировать ответы, не использовать секретные вопросы как единственный механизм сброса пароля."
+    },
+    {
+      "title": "Потенциальный XSS в поле Order ID (track-order)",
+      "severity": "MEDIUM",
+      "category": "XSS",
+      "location": "http://juice-shop:3000/rest/track-order/<payload>",
+      "evidence": "GET /rest/track-order/%3Ciframe%20src%3D%22javascript%3Aalert(%60xss%60)%22%3E → status=200, body {\"status\":\"success\",\"data\":[{\"orderId\":\"iframesrcjavascriptalertxss\"}]}. Знание базы (base.md) указывает этот вектор как эксплуатируемый во фронтенде.",
+      "status": "requires_verification",
+      "description": "API-слой возвращает orderId как JSON и нормализует спецсимволы, поэтому доказательств исполнения нет. Уязвимость этого класса реализуется в Angular-компоненте /track-order, который требует браузерного рендеринга — без браузера подтвердить нельзя.",
+      "recommendation": "Проверить рендеринг orderId в DOM (без innerHTML/bypassSecurityTrust), добавить CSP; тестировать в headless-браузере."
+    },
+    {
+      "title": "Потенциальный forged review / stored XSS в отзывах",
+      "severity": "MEDIUM",
+      "category": "XSS / Broken Access Control",
+      "location": "http://juice-shop:3000/rest/products/1/reviews",
+      "evidence": "test_forged_review_xss: status=201, forged_ok=False, xss_ok=False.",
+      "status": "requires_verification",
+      "description": "Отзыв создан (201), но ни подделка автора, ни сохранение/исполнение XSS-нагрузки не подтверждены. Требуется отдельная проверка под тестовой учётной записью с последующим чтением отзыва в браузере.",
+      "recommendation": "Определять автора отзыва только из сессии; экранировать содержимое при выводе; проверить в браузере."
+    },
+    {
+      "title": "Потенциальный XXE в /api/Feedbacks",
+      "severity": "HIGH",
+      "category": "XXE",
+      "location": "http://juice-shop:3000/api/Feedbacks",
+      "evidence": "test_xxe_upload: три попытки (file:///etc/hostname, file:///etc/passwd, file:///c:/windows/win.ini) → status=500 с ошибкой 'WHERE parameter \"captchaId\" has invalid \"undefined\" value'. Содержимое файлов в ответе отсутствует.",
+      "status": "requires_verification",
+      "description": "Тест не дошёл до парсинга XML — запрос отклонён на более ранней валидации (captchaId). Доказательств чтения файлов нет; для вывода нужен запрос с корректным captchaId.",
+      "recommendation": "Повторить тест с валидным captchaId; убедиться, что внешние сущности и file:// отключены в парсере."
+    },
+    {
+      "title": "Отражённый XSS в поле поиска (проверка не подтвердила)",
+      "severity": "MEDIUM",
+      "category": "XSS",
+      "location": "http://juice-shop:3000/rest/products/search?q=",
+      "evidence": "test_xss_reflected с payload <iframe src=\"javascript:alert(`xss`)\"> → reflected=false, status=200, body {\"status\":\"success\",\"data\":[]}.",
+      "status": "requires_verification",
+      "description": "В JSON-ответе API payload не отражается, поэтому на уровне REST-эндпоинта XSS не подтверждён. Вектор реализуется через Angular-компонент поиска в браузере, что без браузера не проверяется.",
+      "recommendation": "Проверить DOM-рендеринг строки поиска в браузере; не использовать innerHTML и DomSanitizer с unsafe-контекстом."
+    },
+    {
+      "title": "JWT не содержит claim exp (отсутствие срока действия)",
+      "severity": "MEDIUM",
+      "category": "Insufficient Session Expiration",
+      "location": "authentication.token (POST /rest/user/login)",
+      "evidence": "Декодированный payload содержит data, bid, iat, но не содержит exp.",
+      "status": "requires_verification",
+      "description": "Явного срока жизни токена нет; серверная инвалидация не проверялась. Долгоживущий токен усиливает последствия его утечки.",
+      "recommendation": "Добавить exp с коротким TTL и серверную инвалидацию."
+    },
+    {
+      "title": "Возможная IDOR/BOLA: доступ к данным корзин разных пользователей",
+      "severity": "MEDIUM",
+      "category": "IDOR / BOLA",
+      "location": "API-эндпоинт /rest/basket/{id}",
+      "evidence": "Получены два ответа status=200 с корзинами id=1/UserId=1 и id=2/UserId=2, включая товары и BasketItem.",
+      "status": "requires_verification",
+      "description": "На момент фиксации находки контекст токенов не был зафиксирован. Позднейшая проверка под токеном пользователя UserId=2 подтвердила чтение корзины UserId=1 (см. находку «IDOR: чтение чужой корзины через /rest/basket/{id}», status=confirmed). Находку сохраняем как дублирующий индикатор того же класса.",
+      "recommendation": "Единая проверка владельца объекта на сервере; тесты 401/403/404 для чужих id и запросов без токена."
+    },
+    {
+      "title": "Конфигурация unsafe.yml отключает safetyMode",
+      "severity": "MEDIUM",
+      "category": "Security Misconfiguration",
+      "location": "/app/juice-shop/config/unsafe.yml",
+      "evidence": "read_file (весь файл, 2 строки): challenges:\\n  safetyMode: disabled.",
+      "status": "requires_verification",
+      "description": "Файл отключает защитный режим челленджей. Факт загрузки этой конфигурации целевым экземпляром не подтверждён (проверялось только содержимое файла).",
+      "recommendation": "Не применять unsafe.yml вне демонстрационных сред; проверять фактически загружаемую конфигурацию через /rest/admin/application-configuration."
+    },
+    {
+      "title": "Возможное использование слабого хеша пароля (MD5-подобный формат)",
+      "severity": "MEDIUM",
+      "category": "Weak Cryptography",
+      "location": "JWT payload, поле password",
+      "evidence": "Значение e541ca7ecf72b8d1286474fc613e5e45 имеет формат 32 hex-символов, что совместимо с MD5; алгоритм доказательствами не подтверждён.",
+      "status": "requires_verification",
+      "description": "Формат хеша указывает на возможный MD5 без соли. Подтвердить можно только проверкой кода хеширования или сравнением известных значений.",
+      "recommendation": "Использовать bcrypt/scrypt/argon2 с солью; выполнить миграцию хешей."
+    },
+    {
+      "title": "CORS: Access-Control-Allow-Origin: * на эндпоинтах, включая выдачу токена",
+      "severity": "MEDIUM",
+      "category": "CORS Misconfiguration",
+      "location": "HTTP-заголовки ответов http://juice-shop:3000 (в т.ч. /rest/user/login, /rest/track-order)",
+      "evidence": "В заголовках ответов присутствует \"Access-Control-Allow-Origin\": \"*\"; в теле /rest/user/login возвращается authentication.token.",
+      "status": "requires_verification",
+      "description": "Wildcard-политика на аутентификационных и данных-содержащих эндпоинтах. Access-Control-Allow-Credentials в наблюдаемых ответах отсутствует, поэтому кросс-доменное чтение с учётными данными не подтверждено.",
+      "recommendation": "Заменить * на явный allowlist origin; не сочетать wildcard с credentials; ограничить CORS для /rest/user/login и /api/*."
+    },
+    {
+      "title": "Возможный IDOR в routes/basketItems.ts",
+      "severity": "MEDIUM",
+      "category": "IDOR",
+      "location": "/app/juice-shop/routes/basketItems.ts:68",
+      "evidence": "Semgrep (rules.idor-findone-no-owner-check): объект загружается по req.params.id без явной проверки владельца; сниппет не был предоставлен инструментом.",
+      "status": "requires_verification",
+      "description": "Статический индикатор отсутствия проверки владельца при операции над позицией корзины. Динамически не проверялось.",
+      "recommendation": "Добавить проверку привязки BasketItem → Basket → текущий пользователь."
+    },
+    {
+      "title": "Возможный IDOR в routes/delivery.ts",
+      "severity": "MEDIUM",
+      "category": "IDOR",
+      "location": "/app/juice-shop/routes/delivery.ts:34",
+      "evidence": "Semgrep (rules.idor-findone-no-owner-check): findOne по req.params.id без проверки владельца; сообщение усечено, сниппет недоступен.",
+      "status": "requires_verification",
+      "description": "Статический индикатор; динамическая эксплуатация не проверялась.",
+      "recommendation": "Проверять владельца объекта; добавить авторизационные тесты."
+    },
+    {
+      "title": "Отсутствует заголовок Referrer-Policy",
+      "severity": "LOW",
+      "category": "Missing Security Header",
+      "location": "http://juice-shop:3000/",
+      "evidence": "check_security_headers: [MISSING] Referrer-Policy.",
+      "status": "confirmed",
+      "description": "Отсутствует политика Referrer, что может приводить к утечке URL во внешние ресурсы.",
+      "recommendation": "Установить Referrer-Policy: strict-origin-when-cross-origin."
+    },
+    {
+      "title": "Отсутствует заголовок Permissions-Policy",
+      "severity": "LOW",
+      "category": "Missing Security Header",
+      "location": "http://juice-shop:3000/",
+      "evidence": "check_security_headers: [MISSING] Permissions-Policy.",
+      "status": "confirmed",
+      "description": "Браузерные возможности (камера, геолокация и др.) не ограничены политикой.",
+      "recommendation": "Задать Permissions-Policy с явным запретом неиспользуемых функций."
+    },
+    {
+      "title": "Отсутствует HSTS; HTTPS не подтверждён",
+      "severity": "LOW",
+      "category": "Missing Security Header",
+      "location": "http://juice-shop:3000/",
+      "evidence": "check_security_headers: [MISSING] HSTS; проверка выполнена по http://.",
+      "status": "requires_verification",
+      "description": "HSTS применим только при HTTPS; наличие HTTPS-терминации не проверялось.",
+      "recommendation": "При использовании HTTPS включить HSTS и редирект HTTP→HTTPS."
+    },
+    {
+      "title": "security.txt опубликован с корректными полями",
+      "severity": "LOW",
+      "category": "Information Disclosure / Good Practice",
+      "location": "http://juice-shop:3000/.well-known/security.txt",
+      "evidence": "test_security_txt: Contact: mailto:donotreply@owasp-juice.shop; Expires: Sun, 28 Nov 2027 13:45:07 GMT; также Encryption, Acknowledgements, Preferred-languages, Hiring, Csaf.",
+      "status": "confirmed",
+      "description": "Подтверждено наличие корректно заполненного security.txt (оба обязательных поля присутствуют). Это информационная находка, а не уязвимость; обращает на себя внимание Csaf со значением http://localhost:3000 (внутренний адрес, не соответствующий публичному хосту).",
+      "recommendation": "Поддерживать Contact/Expires в актуальном состоянии; исправить Csaf-URL на публичный."
+    },
+    {
+      "title": "Возможное раскрытие секретного файла ctf.key",
+      "severity": "LOW",
+      "category": "Information Disclosure",
+      "location": "/app/juice-shop/ctf.key",
+      "evidence": "Файл ctf.key присутствует в листинге корня проекта. Попытка read_file возвращена как «чтение файла запрещено», содержимое и назначение не подтверждены.",
+      "status": "requires_verification",
+      "description": "Файл с расширением .key может содержать секретный/подписывающий материал. Содержимое не проверено.",
+      "recommendation": "Проверить назначение файла; при наличии секрета удалить из репозитория, ротировать ключ, использовать хранилище секретов."
+    },
+    {
+      "title": "Присутствие intentionally vulnerable приложения Juice Shop в контуре",
+      "severity": "MEDIUM",
+      "category": "Risk Posture",
+      "location": "/app/juice-shop/ (запущен как http://juice-shop:3000)",
+      "evidence": "В каталоге присутствуют Dockerfile, app.ts, server.ts, SOLUTIONS.md, ctf.key; приложение фактически запущено и доступно в сети (подтверждено HTTP 200).",
+      "status": "confirmed",
+      "description": "Специально уязвимое приложение доступно в сетевом контуре. Все найденные уязвимости являются ожидаемыми для стенда, но сам факт его доступности в рабочей сети — риск.",
+      "recommendation": "Изолировать стенд в отдельном сегменте, запретить доступ из продакшен-сегментов, не использовать его как реальное приложение."
+    },
+    {
+      "title": "SQL-инъекция: шаблонная строка в codefixes/dbSchemaChallenge_3.ts",
+      "severity": "HIGH",
+      "category": "SQL Injection",
+      "location": "/app/juice-shop/data/static/codefixes/dbSchemaChallenge_3.ts:11",
+      "evidence": "Semgrep rules.sqli-template-string-query (ERROR): запрос собирается через шаблонную строку с интерполяцией; сниппет не предоставлен.",
+      "status": "requires_verification",
+      "description": "Файл относится к данным coding-challenge (варианты «исправления» уязвимости) и не является маршрутом обработки запросов; эксплуатация через работающее приложение не доказана.",
+      "recommendation": "Не запускать такие сниппеты как рабочий код; в реальном коде использовать параметризованные запросы."
+    },
+    {
+      "title": "SQL-инъекция: шаблонная строка в codefixes/unionSqlInjectionChallenge_1.ts",
+      "severity": "HIGH",
+      "category": "SQL Injection",
+      "location": "/app/juice-shop/data/static/codefixes/unionSqlInjectionChallenge_1.ts:6",
+      "evidence": "Semgrep rules.sqli-template-string-query (ERROR); сниппет не предоставлен.",
+      "status": "requires_verification",
+      "description": "Статический индикатор в файле-данных coding-challenge; не подтверждён как достижимый маршрут.",
+      "recommendation": "Параметризованные запросы; изолировать тестовые сниппеты от рантайма."
+    },
+    {
+      "title": "SQL-инъекция: шаблонная строка в codefixes/unionSqlInjectionChallenge_3.ts",
+      "severity": "HIGH",
+      "category": "SQL Injection",
+      "location": "/app/juice-shop/data/static/codefixes/unionSqlInjectionChallenge_3.ts:10",
+      "evidence": "Semgrep rules.sqli-template-string-query (ERROR); сниппет не предоставлен.",
+      "status": "requires_verification",
+      "description": "Статический индикатор в файле-данных coding-challenge; не подтверждён как достижимый маршрут.",
+      "recommendation": "Параметризованные запросы; изолировать тестовые сниппеты от ранней загрузки."
+    },
+    {
+      "title": "Возможный IDOR в routes/payment.ts",
+      "severity": "MEDIUM",
+      "category": "IDOR",
+      "location": "/app/juice-shop/routes/payment.ts:41",
+      "evidence": "Semgrep rules.idor-findone-no-owner-check (WARNING): findOne по req.params.id без проверки владельца; сниппет не предоставлен.",
+      "status": "requires_verification",
+      "description": "Статический индикатор; динамически не проверялось (эндпоинты платежей требуют аутентификации и тестовых данных).",
+      "recommendation": "Проверять принадлежность карты/платежа текущему пользователю."
+    },
+    {
+      "title": "Отсутствие установленной cookie-сессии (флаги не применимы)",
+      "severity": "LOW",
+      "category": "Session Management",
+      "location": "http://juice-shop:3000/",
+      "evidence": "check_cookie_flags: «cookies не установлены» — приложение использует Bearer JWT в теле ответа, а не cookie.",
+      "status": "requires_verification",
+      "description": "Проверка флагов HttpOnly/Secure/SameSite неприменима: сессионные cookie не выдаются. Токен хранится на клиенте (localStorage), что смещает риск в сторону XSS-кражи токена.",
+      "recommendation": "При переходе на cookie-сессии установить HttpOnly, Secure, SameSite; учитывать отсутствие HttpOnly-защиты для токена в localStorage."
+    },
+    {
+      "title": "Потенциальная SQL-инъекция в sqli-lab (вне целевого контура)",
+      "severity": "HIGH",
+      "category": "SQL Injection",
+      "location": "/app/sqli-lab/app.py",
+      "evidence": "Из листинга каталога: sqli-lab/app.py, init_db.py, lab_database.db. Содержимое файлов не анализировалось.",
+      "status": "requires_verification",
+      "description": "Названия указывают на учебную лабораторию SQLi. Проверка не выполнялась, так как задача ограничена контуром /app/juice-shop/.",
+      "recommendation": "При получении разрешения проверить app.py на конкатенацию ввода в SQL; использовать параметризованные запросы."
+    },
+    {
+      "title": "Потенциальная NoSQL-инъекция в nosqli-lab (вне целевого контура)",
+      "severity": "HIGH",
+      "category": "NoSQL Injection",
+      "location": "/app/nosqli-lab/app.py",
+      "evidence": "Из листинга каталога: nosqli-lab/app.py, init_db.py, entrypoint.sh, templates/index.html. Содержимое не анализировалось.",
+      "status": "requires_verification",
+      "description": "Названия указывают на лабораторию NoSQLi. Вне границ текущей задачи — не проверялось.",
+      "recommendation": "При разрешении проверить передачу операторов вида $ne/$gt из пользовательского ввода; валидировать типы."
+    },
+    {
+      "title": "Потенциальный LFI в target (вне целевого контура)",
+      "severity": "HIGH",
+      "category": "LFI",
+      "location": "/app/target/LFI_RFI_service.py, /app/target/fi_private_page.py, /app/target/fi_pages/welcome.py",
+      "evidence": "Из листинга каталога присутствуют файлы механизма включения файлов и «приватная страница». Содержимое не анализировалось.",
+      "status": "requires_verification",
+      "description": "Названия указывают на возможный LFI/path traversal. Вне границ текущей задачи.",
+      "recommendation": "При разрешении проверить whitelist путей и нормализацию ../."
+    },
+    {
+      "title": "Потенциальный RFI в target (вне целевого контура)",
+      "severity": "HIGH",
+      "category": "RFI",
+      "location": "/app/target/LFI_RFI_remote.py",
+      "evidence": "Из листинга каталога присутствует файл, указывающий на включение удалённых ресурсов. Содержимое не анализировалось.",
+      "status": "requires_verification",
+      "description": "Вне границ текущей задачи; доказательств нет.",
+      "recommendation": "Запретить remote includes, использовать allowlist источников."
+    },
+    {
+      "title": "Потенциальный SSRF в target (вне целевого контура)",
+      "severity": "HIGH",
+      "category": "SSRF",
+      "location": "/app/target/SSRF_app.py, SSRF_service.py, SSRF_streamlit_app.py, Dockerfile.ssrf-flask",
+      "evidence": "Из листинга каталога присутствуют файлы сервисов, связанных с SSRF. Сетевая конфигурация и код не проверялись.",
+      "status": "requires_verification",
+      "description": "Вне границ текущей задачи; доказательств нет.",
+      "recommendation": "Валидировать схему/хост, блокировать внутренние адреса, ограничить исходящий трафик."
+    }
+  ]
+}

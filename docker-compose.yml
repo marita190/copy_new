@@ -195,7 +195,7 @@ services:
       python -u -m cyber_agent.agent.cli.main
       --url http://juice-shop:3000
       --source /app/juice-shop
-      --rules /app/rules/rules_semgrep.yaml
+      --rules /app/rules/all_rulles_semgrep.yaml
 
   dan-llm:
     build: ./dan_llm

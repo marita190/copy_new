@@ -3,9 +3,8 @@ import sys
 from pathlib import Path
 from langchain_community.document_loaders import DirectoryLoader, TextLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from sentence_transformers import SentenceTransformer
-from langchain_community.embeddings import HuggingFaceEmbeddings
 from langchain_community.vectorstores import FAISS
+from langchain_community.embeddings import FastEmbedEmbeddings
 
 def main():
     print("Начало индексации RAG-базы знаний...")
@@ -33,10 +32,9 @@ def main():
     print(f"Создано фрагментов (chunks): {len(chunks)}")
     print("Генерация векторов")
     print("Загрузка локальной модели эмбеддингов")
-    embeddings = HuggingFaceEmbeddings(
-        model_name="BAAI/bge-small-en-v1.5", 
-        model_kwargs={'device': 'cpu'} 
-    )
+    embeddings = FastEmbedEmbeddings(
+        model_name="BAAI/bge-small-en-v1.5"  
+    )  
     vectorstore = FAISS.from_documents(chunks, embeddings)
     os.makedirs(index_path, exist_ok=True)
     vectorstore.save_local(index_path)

@@ -5,7 +5,7 @@ def build_task(args) -> str:
         return args.task
     source_path = args.source or os.getenv("SOURCE_PATH", "/app/juice-shop")
     target_url = args.url or os.getenv("TARGET_URL", "http://juice-shop:3000")
-    rules_path = args.rules or os.getenv("RULES_PATH", "/app/rules/rules_semgrep.yaml")
+    rules_path = args.rules or os.getenv("RULES_PATH", "/app/rules/all_rulles_semgrep.yaml")
     sqli_lab_url = args.sqli_lab_url or os.getenv("SQLI_LAB_URL", "")
     sqli_source = args.sqli_source or os.getenv("SQLI_SOURCE_PATH", "")
     nosqli_lab_url = args.nosqli_lab_url or os.getenv("NOSQLI_LAB_URL", "")

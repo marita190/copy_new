@@ -5,7 +5,7 @@ WORKDIR /lab
 
 # Python-зависимости
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install -r requirements.txt
 
 # Файлы LFI/RFI
 COPY target/LFI_RFI_service.py ./
@@ -75,10 +75,11 @@ RUN set -eu; \
     chmod +x /usr/local/bin/ffuf; \
     ffuf -V
 
-# Python-зависимости
 COPY requirements.txt .
-RUN pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
-RUN pip install semgrep -i https://pypi.tuna.tsinghua.edu.cn/simple
+RUN pip install uv
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv pip install --system -r requirements.txt && \
+    uv pip install --system semgrep
 
 # Копирование кода агента
 COPY cyber_agent/ ./cyber_agent/
