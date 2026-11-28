@@ -25,5 +25,230 @@
     "evidence": "Файл /app/juice-shop/.well-known/security.txt прочитан через read_file, размер 73 байта, 1 строка, содержимое: \"this is a placeholder and the security.txt will be delivered via a route\". Обязательные поля Contact: и Expires: в файле отсутствуют.",
     "recommendation": "Заменить placeholder на корректно заполненный security.txt по RFC 9116 с полями Contact: и Expires:, либо убедиться, что маршрут, который его отдаёт в рантайме, действительно смонтирован и возвращает валидное содержимое.",
     "created_at": "2026-11-28T18:07:21.072391Z"
+  },
+  {
+    "id": "e40caab4",
+    "title": "Отсутствие аутентификации на POST /rest/products/:id/reviews (создание отзыва анонимно)",
+    "severity": "HIGH",
+    "category": "Broken Access Control",
+    "evidence": "server.ts: app.put('/rest/products/:id/reviews', utils.asyncHandler(createProductReviews())) — в отличие от соседних маршрутов (app.patch('/rest/products/reviews', security.isAuthorized(), ...)) middleware авторизации отсутствует. В обработчике createProductReviews (routes/createProductReviews.ts:16-33) результат security.authenticatedUsers.from(req) используется только для solveIf(forgedReviewChallenge) и нигде не проверяется на undefined перед reviewsCollection.insert().",
+    "recommendation": "Добавить security.isAuthorized() на маршрут и отклонять запрос (401), если security.authenticatedUsers.from(req) === undefined.",
+    "created_at": "2026-11-28T19:04:32.570465Z"
+  },
+  {
+    "id": "90d00638",
+    "title": "IDOR: PUT /rest/basket/:id/coupon/:coupon изменяет чужую корзину без аутентификации",
+    "severity": "HIGH",
+    "category": "IDOR / Broken Access Control",
+    "evidence": "server.ts: app.put('/rest/basket/:id/coupon/:coupon', utils.asyncHandler(applyCoupon())) — нет ни security.isAuthorized(), ни security.appendUserId(). routes/coupon.ts:11-25 выполняет BasketModel.findByPk(id) и basket.update({coupon}) без привязки корзины к текущему пользователю.",
+    "recommendation": "Защищать маршрут security.isAuthorized() и проверять принадлежность корзины (BasketModel.findOne({where:{id, UserId}})) перед обновлением.",
+    "created_at": "2026-11-28T19:04:32.572727Z"
+  },
+  {
+    "id": "037f3d3d",
+    "title": "GET /rest/memories доступен без аутентификации и раскрывает все записи с данными пользователей",
+    "severity": "HIGH",
+    "category": "Information Disclosure / Broken Access Control",
+    "evidence": "server.ts: app.get('/rest/memories', utils.asyncHandler(getMemories())) — middleware авторизации отсутствует. routes/memory.ts:23-26: MemoryModel.findAll({ include: [UserModel] }) и возврат всего массива в res.json.",
+    "recommendation": "Требовать аутентификацию и административную роль либо фильтровать по UserId текущего пользователя; ограничить атрибуты UserModel (toJSON/attributes).",
+    "created_at": "2026-11-28T19:04:32.574740Z"
+  },
+  {
+    "id": "b05a0675",
+    "title": "GET /rest/admin/application-configuration доступен без аутентификации и возвращает всю конфигурацию",
+    "severity": "HIGH",
+    "category": "Broken Access Control / Information Disclosure",
+    "evidence": "server.ts: app.get('/rest/admin/application-configuration', utils.asyncHandler(retrieveAppConfiguration())) — «admin»-маршрут без security.isAuthorized(). routes/appConfiguration.ts:9-15: structuredClone(config.util.toObject(config)) удаляет только application.chatBot.llmApiUrl и отдаёт весь объект (default.yml: googleOauth.clientId, challenges.xssBonusPayload, csafHashValue, все products/deliveries, securityTxt и т.д.).",
+    "recommendation": "Закрыть маршрут allowlist-полем вместо полного дампа конфигурации и требовать роль admin.",
+    "created_at": "2026-11-28T19:04:32.576902Z"
+  },
+  {
+    "id": "7fde76ea",
+    "title": "Подделка continue-code: жёстко зашитые salt Hashids + отсутствие аутентификации",
+    "severity": "HIGH",
+    "category": "Weak Token / Broken Access Control",
+    "evidence": "routes/restoreProgress.ts:11,41,60 — salt 'this is my salt', 'this is the salt for findIt challenges', 'yet another salt for the fixIt challenges' захардкожены в исходниках. Маршруты server.ts app.put('/rest/continue-code/apply/:continueCode', ...) (и findIt/fixIt) зарегистрированы без security.isAuthorized(). Декодированные ids напрямую помечаются решёнными через challengeUtils.solve(challenge, true).",
+    "recommendation": "Секрет salt вынести в переменные окружения, привязать continue-code к пользователю на сервере, добавить аутентификацию и rate limiting.",
+    "created_at": "2026-11-28T19:04:32.579185Z"
+  },
+  {
+    "id": "63993571",
+    "title": "Open redirect: allowlist проверяется через String.includes вместо сравнения origin",
+    "severity": "HIGH",
+    "category": "Open Redirect",
+    "evidence": "lib/insecurity.ts:131-136 isRedirectAllowed: allowed = allowed || url.includes(allowedUrl) — достаточно вхождения разрешённого URL в ЛЮБУЮ позицию. routes/redirect.ts:14-19 после этого выполняет res.redirect(toUrl). Пример обхода: /redirect?to=https://evil.test/?x=https://github.com/juice-shop/juice-shop. Автор сам помечает это как уязвимость (vuln-line redirectChallenge).",
+    "recommendation": "Парсить toUrl через new URL(), сравнивать protocol+host со строгим allowlist (точное совпадение или suffix с точкой), запрещать userinfo и неизвестные схемы.",
+    "created_at": "2026-11-28T19:04:32.581709Z"
+  },
+  {
+    "id": "1e98ada8",
+    "title": "Купоны подписаны только кодированием z85 — возможен выпуск произвольной скидки",
+    "severity": "HIGH",
+    "category": "Business Logic / Improper Integrity Check",
+    "evidence": "lib/insecurity.ts:104-125: generateCoupon = z85.encode(toMMMYY(date) + '-' + discount); discountFromCoupon декодирует z85 и проверяет только формат /(JAN|...)[0-9]{2}-[0-9]{2}/ и совпадение месяца. Криптографической подписи нет, верхняя граница discount отсутствует — z85('DEC25-100') даёт валидный 100%-ный купон.",
+    "recommendation": "Выдавать купоны как подписанные сервером значения (HMAC/подпись) с ограничением скидки и однократным использованием, хранить состояние на сервере.",
+    "created_at": "2026-11-28T19:04:32.584148Z"
+  },
+  {
+    "id": "56644df1",
+    "title": "Хеширование паролей по MD5 и HMAC security-ответов с захардкоженным ключом",
+    "severity": "HIGH",
+    "category": "Cryptographic Failures",
+    "evidence": "lib/insecurity.ts:39-40: hash = crypto.createHash('md5') (используется для паролей в routes/login.ts и datacreator), hmac = crypto.createHmac('sha256', 'pa4qacea4VK9t9nGv7yZtwmj') — ключ захардкожен; routes/resetPassword.ts:41 сравнивает security.hmac(answer) === data.answer, что даёт офлайн-подбор ответов на security-вопросы всем, кто видит исходники.",
+    "recommendation": "bcrypt/argon2 для паролей; для security-ответов — медленный KDF с уникальной на установку приложения секретной солью из secret manager.",
+    "created_at": "2026-11-28T19:04:32.586302Z"
+  },
+  {
+    "id": "f59e58ad",
+    "title": "CORS: Access-Control-Allow-Origin для всех источников (cors() без ограничений)",
+    "severity": "MEDIUM",
+    "category": "Security Misconfiguration",
+    "evidence": "server.ts: 'Bludgeon solution for possible CORS problems: Allow everything!' — app.options('*', cors()) и app.use(cors()) без origin-allowlist; при этом аутентификация частично работает через cookie token (res.cookie('token', ...) в insecurity.ts:186-196 и updateUserProfile.ts).",
+    "recommendation": "Ввести строгий allowlist origin, не комбинировать wildcard с credentialed-запросами, явно перечислять разрешённые методы/заголовки.",
+    "created_at": "2026-11-28T19:04:32.588505Z"
+  },
+  {
+    "id": "418d3679",
+    "title": "Cookie 'token' устанавливается без HttpOnly / Secure / SameSite",
+    "severity": "MEDIUM",
+    "category": "Insecure Cookie Configuration",
+    "evidence": "lib/insecurity.ts:186-196 updateAuthenticatedUsers(): res.cookie('token', token) без опций; routes/updateUserProfile.ts:41-43: res.cookie('token', updatedToken) без опций. JWT-сессия читается из req.cookies.token (createProductReviews, updateUserProfile, dataErasure), значит любой XSS приводит к хищению сессии, а отсутствие SameSite облегчает CSRF.",
+    "recommendation": "res.cookie('token', t, { httpOnly: true, secure: true, sameSite: 'lax' }) либо перейти исключительно на Authorization-заголовок.",
+    "created_at": "2026-11-28T19:04:32.591438Z"
+  },
+  {
+    "id": "538135a2",
+    "title": "GET /metrics доступен без аутентификации (Prometheus-метрики приложения)",
+    "severity": "MEDIUM",
+    "category": "Information Disclosure",
+    "evidence": "server.ts: app.get('/metrics', utils.asyncHandler(metrics.serveMetrics())) зарегистрирован дважды и без security.isAuthorized(); инициализация Metrics = metrics.observeMetrics() помечена автором как vuln-line exposedMetricsChallenge. Метрики включают счётчики LLM-токенов и пользовательскую активность (routes/chat.ts:56-77).",
+    "recommendation": "Вынести /metrics на отдельный внутренний интерфейс либо закрыть аутентификацией/network policy.",
+    "created_at": "2026-11-28T19:04:32.593871Z"
+  },
+  {
+    "id": "08677501",
+    "title": "Включён dev-обработчик ошибок errorhandler() независимо от NODE_ENV",
+    "severity": "MEDIUM",
+    "category": "Verbose Error Handling / Information Disclosure",
+    "evidence": "server.ts: const errorhandler = require('errorhandler'); в configureApp в конце цепочки app.use(errorhandler()) вызывается безусловно (не внутри проверки process.env.NODE_ENV), errorhandler.title = `${config.get('application.name')} (Express ...)`. Ошибки из next(new Error(...)) (например routes/redirect.ts, routes/fileUpload.ts) отдаются клиенту с деталями.",
+    "recommendation": "Подключать errorhandler только при NODE_ENV=development; в production — обезличенный обработчик с серверным логированием.",
+    "created_at": "2026-11-28T19:04:32.596340Z"
+  },
+  {
+    "id": "ff7a21b7",
+    "title": "Отсутствие rate limiting на /rest/user/login (брутфорс учётных данных)",
+    "severity": "MEDIUM",
+    "category": "Broken Authentication",
+    "evidence": "server.ts: rateLimit подключён только к '/rest/user/reset-password' и к /rest/2fa/*; маршрут app.post('/rest/user/login', login()) ограничений частоты не имеет.",
+    "recommendation": "Добавить rate limiting и блокировку по account/IP на логин, а также мониторинг аномалий.",
+    "created_at": "2026-11-28T19:04:32.599110Z"
+  },
+  {
+    "id": "c9548ebf",
+    "title": "Обход rate limiting через подделку заголовка X-Forwarded-For",
+    "severity": "MEDIUM",
+    "category": "Broken Authentication / Rate Limit Bypass",
+    "evidence": "server.ts: app.enable('trust proxy') + keyGenerator({headers, ip}) { return headers['X-Forwarded-For'] ?? ip } для /rest/user/reset-password — ключ лимита полностью контролируется клиентом, что позволяет сбрасывать лимит 100/5мин на любой IP. Помечено автором как vuln-line resetPasswordMortyChallenge.",
+    "recommendation": "Использовать trust proxy с доверенным числом hops и вычислять клиентский IP на границе (прокси), а не из произвольного заголовка.",
+    "created_at": "2026-11-28T19:04:32.601355Z"
+  },
+  {
+    "id": "28647d96",
+    "title": "Отсутствуют CSP и HSTS: helmet подключён только как noSniff + frameguard",
+    "severity": "MEDIUM",
+    "category": "Security Misconfiguration",
+    "evidence": "server.ts: app.use(helmet.noSniff()); app.use(helmet.frameguard()); закомментировано app.use(helmet.xssFilter()) с комментарием '= no protection from persisted XSS via RESTful API'; contentSecurityPolicy и hsts не подключены, вместо них только featurePolicy({payment:[\"'self'\"]}). Это повышает эксплуатируемость найденных XSS-векторов.",
+    "recommendation": "Включить helmet.contentSecurityPolicy с разумной политикой и helmet.hsts для HTTPS-развёртываний.",
+    "created_at": "2026-11-28T19:04:32.603660Z"
+  },
+  {
+    "id": "34f1c586",
+    "title": "Директории /ftp, /encryptionkeys, /.well-known, /support/logs, /infrastructure открыты через serve-index без авторизации",
+    "severity": "MEDIUM",
+    "category": "Information Disclosure / Directory Listing",
+    "evidence": "server.ts: app.use('/ftp', serveIndexMiddleware, serveIndex('ftp', {icons:true})); app.use('/encryptionkeys', serveIndexMiddleware, serveIndex(...)); app.use('/.well-known', serveIndexMiddleware, serveIndex(...)); app.use('/support/logs', serveIndexMiddleware, serveIndex('logs', ...)) — листинг logs подключен ДО app.use('/support/logs', verify.accessControlChallenges()). В /ftp лежат incident-support.kdbx, coupons_2013.md.bak, package.json.bak, suspicious_errors.yml, acquisitions.md; в /encryptionkeys — jwt.pub, premium.key. robots.txt при этом запрещает /ftp (Disallow: '/ftp'), т.е. путь намеренно скрыт, но доступен.",
+    "recommendation": "Убрать serve-index из production-сборки, закрыть каталоги авторизацией, не хранить бэкапы и хранилища паролей внутри web root.",
+    "created_at": "2026-11-28T19:04:32.606380Z"
+  },
+  {
+    "id": "f0d5c03b",
+    "title": "Некорректный IP в IpFilter для /api/Quantitys/:id",
+    "severity": "LOW",
+    "category": "Security Misconfiguration",
+    "evidence": "server.ts: app.use('/api/Quantitys/:id', security.isAccounting(), IpFilter(['123.456.789'], { mode: 'allow' })) — '123.456.789' не является валидным IPv4-адресом, поэтому allowlist не работает как заявлено (защита по IP фактически не functioning).",
+    "recommendation": "Указать корректные адреса/подсети или убрать IP-фильтрацию, опираясь на ролевую проверку.",
+    "created_at": "2026-11-28T19:04:32.611165Z"
+  },
+  {
+    "id": "e33647b6",
+    "title": "CORS: разрешены все источники (cors() без ограничений)",
+    "severity": "MEDIUM",
+    "category": "Security Misconfiguration / CORS",
+    "evidence": "server.ts: '/* Bludgeon solution for possible CORS problems: Allow everything! */ app.options('*', cors()); app.use(cors())' — CORS подключён глобально без allowlist origin.",
+    "recommendation": "Задать строгий allowlist origin, явно перечислить разрешённые методы/заголовки, не использовать cors() без опций для чувствительных API.",
+    "created_at": "2026-11-28T19:19:45.812378Z"
+  },
+  {
+    "id": "e9da7262",
+    "title": "Эндпоинт /metrics доступен без аутентификации",
+    "severity": "MEDIUM",
+    "category": "Information Disclosure / Broken Access Control",
+    "evidence": "server.ts: app.get('/metrics', utils.asyncHandler(metrics.serveMetrics())) зарегистрирован без security.isAuthorized() и без role-middleware (в коде помечен как vuln-line exposedMetricsChallenge).",
+    "recommendation": "Ограничить доступ к /metrics (allowlist по сети, токен или роль admin), либо вынести метрики на отдельный внутренний порт.",
+    "created_at": "2026-11-28T19:19:45.815108Z"
+  },
+  {
+    "id": "2dbe66bd",
+    "title": "Административные эндпоинты доступны без проверки роли",
+    "severity": "MEDIUM",
+    "category": "Broken Access Control",
+    "evidence": "server.ts: app.get('/rest/admin/application-version', ...) и app.get('/rest/admin/application-configuration', ...) зарегистрированы без security.isAuthorized() и без проверки роли admin. Также app.get('/api/Users', security.isAuthorized()) — isAuthorized() проверяет только валидность JWT, роль не проверяется, поэтому любой аутентифицированный пользователь получает список всех пользователей.",
+    "recommendation": "Добавить middleware проверки роли (например roles.admin) для /rest/admin/* и /api/Users; разделять аутентификацию и авторизацию.",
+    "created_at": "2026-11-28T19:19:45.817766Z"
+  },
+  {
+    "id": "e98beeb7",
+    "title": "Обход rate limiting на сбросе пароля через заголовок X-Forwarded-For",
+    "severity": "MEDIUM",
+    "category": "Broken Authentication / Rate Limit Bypass",
+    "evidence": "server.ts: app.enable('trust proxy') + rateLimit для '/rest/user/reset-password' с keyGenerator ({headers, ip}) => headers['X-Forwarded-For'] ?? ip. Значение X-Forwarded-For полностью контролируется клиентом, поэтому лимит 100 запросов / 5 минут обходится подстановкой разных значений заголовка (в коде помечено vuln-line resetPasswordMortyChallenge).",
+    "recommendation": "Не доверять X-Forwarded-For без доверенного прокси (настроить trust proxy по диапозонам), считать ключ лимита по проверяемому IP сессии, добавить блокировки и alerting на брутфорс сброса пароля.",
+    "created_at": "2026-11-28T19:19:45.820170Z"
+  },
+  {
+    "id": "389060b3",
+    "title": "Слабый секрет подписи cookie",
+    "severity": "LOW",
+    "category": "Cryptographic Issues / Misconfiguration",
+    "evidence": "server.ts: app.use(cookieParser('kekse')) — секрет подписи cookie захардкожен и тривиально подбирается.",
+    "recommendation": "Использовать длинный криптостойкий секрет из переменных окружения / секрет-хранилища, ротировать ключи подписи.",
+    "created_at": "2026-11-28T19:19:45.822770Z"
+  },
+  {
+    "id": "64d6696c",
+    "title": "Открытый листинг каталогов /ftp, /support/logs, /encryptionkeys, /infrastructure, /.well-known",
+    "severity": "MEDIUM",
+    "category": "Information Disclosure / Directory Listing",
+    "evidence": "server.ts: app.use('/ftp', serveIndexMiddleware, serveIndex('ftp', {icons:true})); app.use('/support/logs', ..., serveIndex('logs', ...)); app.use('/encryptionkeys', ..., serveIndex('encryptionkeys', ...)); app.use('/.well-known', serveIndex(...)); app.use('/infrastructure', serveIndex(...)) + обработчик, отдающий содержимое .tf/.yml/Dockerfile. Все зарегистрированы без middleware авторизации.",
+    "recommendation": "Отключить serveIndex для служебных каталогов, убрать из веб-корня бэкапы, ключи и логи, IaC-файлы не отдавать по HTTP; при необходимости — доступ по роли.",
+    "created_at": "2026-11-28T19:19:45.825101Z"
+  },
+  {
+    "id": "685cf796",
+    "title": "Создание отзыва доступно без аутентификации",
+    "severity": "MEDIUM",
+    "category": "Broken Access Control",
+    "evidence": "server.ts: app.put('/rest/products/:id/reviews', utils.asyncHandler(createProductReviews())) — в отличие от PATCH/POST /rest/products/reviews, на этот маршрут не повешен security.isAuthorized(); в createProductReviews() пользователь может быть не аутентифицирован (user === undefined), запись в MongoDB выполняется в любом случае.",
+    "recommendation": "Требовать аутентификацию для создания отзывов и брать автора из сессии, а не из тела запроса.",
+    "created_at": "2026-11-28T19:19:45.827376Z"
+  },
+  {
+    "id": "35077b05",
+    "title": "security.txt: корректно отдаётся маршрутом, файл в репозитории — placeholder",
+    "severity": "LOW",
+    "category": "Security Policy / Informational",
+    "evidence": "/app/juice-shop/.well-known/security.txt содержит только: 'this is a placeholder and the security.txt will be delivered via a route'. В server.ts маршрут app.get(['/.well-known/security.txt','/security.txt']) + securityTxt({contact, encryption, acknowledgements, hiring, csaf, expires}) формируется из config/default.yml (application.securityTxt.contact = mailto:donotreply@owasp-juice.shop, expires = текущая дата + 1 год). То есть Contact и Expires присутствуют в runtime-ответе, но статический файл в репозитории не соответствует RFC 9116.",
+    "recommendation": "Не хранить в веб-корне placeholder-файл, который может отдаваться при иной конфигурации; формировать security.txt только маршрутом либо привести статический файл к RFC 9116 (Contact, Expires).",
+    "created_at": "2026-11-28T19:19:45.830535Z"
   }
 ]

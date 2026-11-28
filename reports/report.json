@@ -1,325 +1,491 @@
 {
-  "generated_at": "2026-11-28T18:16:00.351414Z",
-  "total": 29,
+  "generated_at": "2026-11-28T19:21:23.216388Z",
+  "total": 54,
   "findings": [
     {
-      "title": "Жёстко зашитый RSA приватный ключ в исходном коде",
-      "type": "hardcoded_secret",
+      "title": "SQL-инъекция в поиске товаров (searchProducts)",
       "severity": "CRITICAL",
-      "location": "/app/juice-shop/lib/insecurity.ts (константа privateKey)",
-      "tool": "read_file (SAST/ручной разбор)",
-      "evidence": "В lib/insecurity.ts объявлена константа privateKey, содержащая полный PEM-текст RSA приватного ключа ('-----BEGIN RSA PRIVATE KEY----- ... [СЕКРЕТ ЗАМАСКИРОВАН] ... -----END RSA PRIVATE KEY-----'). Тот же файл использует её в authorize(): jwt.sign(user, privateKey, { expiresIn: '6h', algorithm: 'RS256' }), т.е. ключом подписываются JWT сессий. Публичная часть лежит в encryptionkeys/jwt.pub и раздаётся приложением.",
-      "status": "confirmed",
-      "description": "Приватный ключ подписи JWT хранится в исходном коде. Любой, кто получил доступ к репозиторию или артефакту сборки, может выпускать валидные токены от имени любого пользователя, включая role=admin, и полностью обходить аутентификацию/авторизацию.",
-      "recommendation": "Удалить ключ из кода и из истории Git, хранить в KMS/секретах или переменных окружения, отозвать и заменить пару ключей, добавить секрет-сканирование в CI."
+      "category": "SQL Injection",
+      "location": "/app/juice-shop/routes/search.ts:23 (GET /rest/products/search, параметр q)",
+      "status": "confirmed (SAST + code review)",
+      "evidence": "models.sequelize.query(`SELECT * FROM Products WHERE ((name LIKE '%${criteria}%' OR description LIKE '%${criteria}%') AND deletedAt IS NULL) ORDER BY name`) — criteria = req.query.q, только обрезка до 200 символов, без параметризации.",
+      "recommendation": "Использовать replacements/bind параметры Sequelize или ORM-фильтры (Op.like)."
     },
     {
-      "title": "SQL-инъекция в маршруте login (статический код)",
-      "type": "vulnerability",
+      "title": "SQL-инъекция в маршруте логина",
       "severity": "CRITICAL",
-      "location": "/app/juice-shop/routes/login.ts",
-      "tool": "code_review",
-      "evidence": "models.sequelize.query(`SELECT * FROM Users WHERE email = '${req.body.email || ''}' AND password = '${security.hash(req.body.password || '')}' AND deletedAt IS NULL`, { model: UserModel, plain: true })",
-      "status": "confirmed",
-      "description": "req.body.email напрямую конкатенируется в SQL-запрос без параметризации. Подтверждено динамически (см. находку по /rest/user/login).",
-      "recommendation": "Использовать параметризованные запросы (replacements/bind) или Sequelize where; не конкатенировать пользовательский ввод в SQL."
+      "category": "SQL Injection",
+      "location": "/app/juice-shop/routes/login.ts:34 (POST /rest/user/login)",
+      "status": "confirmed (SAST + code review)",
+      "evidence": "models.sequelize.query(`SELECT * FROM Users WHERE email = '${req.body.email || ''}' AND password = '${security.hash(req.body.password || '')}' AND deletedAt IS NULL`) — email из тела запроса конкатенируется в SQL без экранирования, что позволяет обойти проверку пароля (' OR 1=1--).",
+      "recommendation": "Параметризованные запросы / UserModel.findOne({where}); не собирать SQL из пользовательского ввода."
     },
     {
-      "title": "Обход аутентификации через SQL-инъекцию в /rest/user/login",
-      "type": "auth_bypass",
+      "title": "В исходном коде зашит приватный RSA-ключ (подпись JWT)",
       "severity": "CRITICAL",
-      "location": "http://juice-shop:3000/rest/user/login",
-      "tool": "test_sqli_login",
-      "evidence": "POST email=\"' OR 1=1--\" -> HTTP 200 и тело {\"authentication\":{\"token\":\"[Bearer-токен замаскирован]...\"}}. Инструмент зафиксировал признак 'получен токен аутентификации'.",
-      "status": "confirmed",
-      "description": "Логическое условие ' OR 1=1-- изменило синтаксис запроса, сервер вернул выпущенный JWT без валидных учётных данных — нарушение аутентификации подтверждено.",
-      "recommendation": "Параметризованные запросы, хеширование паролей с проверкой на стороне приложения (а не в SQL), rate-limit на логин, отключить выдачу токена при некорректных данных."
+      "category": "Hardcoded Secret / Cryptographic Issues",
+      "location": "/app/juice-shop/lib/insecurity.ts:20",
+      "status": "confirmed (code review)",
+      "evidence": "const privateKey = '-----BEGIN RSA PRIVATE KEY-----...-----END RSA PRIVATE KEY-----' используется в authorize() = jwt.sign(user, privateKey, {algorithm:'RS256'}). Публичный ключ лежит рядом в encryptionkeys/jwt.pub и раздаётся листингом /encryptionkeys. Любой, кто имеет доступ к коду, может выпускать валидные токены любого пользователя/роли.",
+      "recommendation": "Убрать ключ из репозитория, хранить в secret-хранилище, ротировать пару ключей, добавить .gitignore/scanning для ключей."
     },
     {
-      "title": "SQL-инъекция в поиске продуктов (статический код)",
-      "type": "sql_injection",
-      "severity": "CRITICAL",
-      "location": "/app/juice-shop/routes/search.ts (строка models.sequelize.query)",
-      "tool": "read_file (SAST/ручной разбор)",
-      "evidence": "let criteria = req.query.q ...; models.sequelize.query(`SELECT * FROM Products WHERE ((name LIKE '%${criteria}%' OR description LIKE '%${criteria}%') AND deletedAt IS NULL) ORDER BY name`) — ввод из query-параметра q подставлен в SQL без параметризации; ограничение только по длине (200 символов).",
-      "status": "confirmed",
-      "description": "Найдено при разборе исходников; подтверждено динамически отдельной проверкой (см. находку 'SQL-инъекция в /rest/products/search (error-based)'). Примечание: первичная динамическая проверка на localhost:3000 не выполнилась (Connection refused), повторная на http://juice-shop:3000 подтвердила инъекцию.",
-      "recommendation": "Перевести запрос на bind-параметры, валидировать/экранировать ввод, отключить вывод SQL-ошибок клиенту."
-    },
-    {
-      "title": "SQL-инъекция в /rest/products/search (error-based)",
-      "type": "sqli",
+      "title": "curl | sh в GitHub Actions (установка Heroku CLI)",
       "severity": "HIGH",
-      "location": "http://juice-shop:3000/rest/products/search?q=",
-      "tool": "test_sqli_lab",
-      "evidence": "GET с payload \"' UNION SELECT sql,sql,... FROM sqlite_master--\" -> HTTP 500 и тело 'Error: SQLITE_ERROR: near \"UNION\": syntax error'. Ошибка SQLite прямо отражает синтаксис, внесённый payload'ом.",
-      "status": "confirmed",
-      "description": "Внедрение SQL-синтаксиса подтверждено сообщением движка SQLite. Количество колонок в UNION подобрано неверно (синтаксическая ошибка), поэтому in-band выгрузка данных в этом конкретном запросе не доказана — требуется подбор числа колонок.",
-      "recommendation": "Параметризованные запросы/ORM, строгая валидация q, отключить раскрытие SQL-ошибок (production-обработчик ошибок), WAF/ограничение как временная мера."
+      "category": "CI/CD Supply Chain",
+      "location": "/app/juice-shop/.github/workflows/ci.yml:359 (job heroku)",
+      "status": "confirmed (чтение файла)",
+      "evidence": "- name: \"Install Heroku CLI\"\\n  run: curl https://cli-assets.heroku.com/install.sh | sh — вывод удалённого скрипта выполняется в shell без проверки целостности; job имеет доступ к secrets.HEROKU_API_KEY, DOCKERHUB_TOKEN.",
+      "recommendation": "Фиксировать версию CLI из доверенного источника, проверять контрольную сумму/подпись, либо использовать готовый образ/экшен по SHA."
     },
     {
-      "title": "Unprotected Admin API (/api/Users)",
-      "type": "broken_access_control",
+      "title": "GitHub Actions: изменяемые теги вместо commit SHA",
+      "severity": "MEDIUM",
+      "category": "CI/CD Supply Chain",
+      "location": "/app/juice-shop/.github/workflows/codeql-analysis.yml:23,34,36; ci.yml:188",
+      "status": "confirmed (чтение файлов)",
+      "evidence": "uses: github/codeql-action/init@v3, .../autobuild@v3, .../analyze@v3 и uses: coverallsapp/github-action@v2 — теги могут быть переназначены владельцем. Для сравнения: большинство остальных шагов в ci.yml уже закреплены по SHA.",
+      "recommendation": "Зафиксировать все third-party actions на полных commit SHA + Dependabot/Renovate для обновлений."
+    },
+    {
+      "title": "GitHub Actions: интерполяция ${{ github.* }} внутри run (shell injection)",
+      "severity": "MEDIUM",
+      "category": "CI/CD Injection",
+      "location": "/app/juice-shop/.github/workflows/update-challenges-www.yml:27,36 (аналогично update-challenges-www-legacy.yml:27,36; update-challenges-ebook.yml:22)",
+      "status": "confirmed (паттерн подтверждён; эксплуатируемость ограничена)",
+      "evidence": "run: if [ \"${{ github.ref_name }}\" = \"master\" ]; then ... — значение подставляется в shell-строку до выполнения. В этих workflow триггеры — push в master/develop и workflow_dispatch, поэтому контроль над ref_name у внешнего контрибьютора ограничен; Semgrep помечает как ERROR.",
+      "recommendation": "Передавать контекст через env: REF_NAME: ${{ github.ref_name }} и использовать \"$REF_NAME\"; добавить shellcheck-проверку workflow'ов."
+    },
+    {
+      "title": "XXE: парсер XML с подстановкой сущностей и доступом к ФС хоста",
       "severity": "HIGH",
-      "location": "http://juice-shop:3000/api/Users",
-      "tool": "test_admin_api_unprotected",
-      "evidence": "{\"status\":\"success\",\"data\":[{\"id\":1,\"email\":\"admin@juice-sh.op\",\"role\":\"admin\",...},{\"id\":2,\"email\":\"jim@juice-sh.op\",\"role\":\"customer\",...}]}",
-      "status": "confirmed",
-      "description": "Список пользователей с email и ролями доступен без административных привилегий. В server.ts на этот путь навешан только security.isAuthorized() (проверка наличия валидного JWT), без проверки role === 'admin'; ресурс сгенерирован finale-rest (autoModels).",
-      "recommendation": "Добавить проверку роли admin в middleware/хуки finale-rest, вернуть минимальный набор полей, логировать обращения."
+      "category": "XXE",
+      "location": "/app/juice-shop/lib/xml.ts:20-40 (используется в POST /file-upload → handleXmlUpload)",
+      "status": "confirmed (code review)",
+      "evidence": "option = XML_PARSE_NOENT | XML_PARSE_DTDLOAD | ... плюс xmlRegisterFsInputProviders() с комментарием 'Grants the WASM sandbox host filesystem access so external entities like file:///etc/passwd resolve'. В test/files присутствуют xxeForLinux.xml/xxeBillionLaughs.xml как штатные эксплойты.",
+      "recommendation": "Отключить NOENT/DTDLOAD и внешние сущности, не регистрировать FS-провайдеры, ограничить размер/глубину документа."
     },
     {
-      "title": "Доступ к конфиденциальному документу acquisitions.md",
-      "type": "information_disclosure",
+      "title": "DoS через разрастание XML-сущностей (billion laughs / quadratic blowup)",
+      "severity": "MEDIUM",
+      "category": "Denial of Service",
+      "location": "/app/juice-shop/lib/xml.ts:34",
+      "status": "requires_verification",
+      "evidence": "Защита — только vm timeout 2000 мс; явных лимитов на количество/размер сущностей нет. Динамическое подтверждение (замер деградации сервиса) не выполнялось.",
+      "recommendation": "Лимиты на сущности и размер, жёсткий таймаут, rate limit на /file-upload."
+    },
+    {
+      "title": "Динамическое выполнение пользовательского ввода в b2b-заказе (RCE-риск)",
       "severity": "HIGH",
-      "location": "http://juice-shop:3000/ftp/acquisitions.md",
-      "tool": "test_ftp_directory_listing",
-      "evidence": "Ответ без аутентификации: '# Planned Acquisitions\\n\\n> This document is confidential! Do not distribute!\\n\\nOur company plans to acquire several competitors within the next year...'",
-      "status": "confirmed",
-      "description": "Помеченный как конфиденциальный документ доступен анонимно через маршрут /ftp/:file (servePublicFiles).",
-      "recommendation": "Убрать чувствительные файлы из web-root, хранить вне публичного каталога, доступ — через авторизацию и авторизацию на уровне объекта."
+      "category": "Code Injection / RCE",
+      "location": "/app/juice-shop/routes/b2bOrder.ts:20-27 (POST /b2b/v2/orders)",
+      "status": "requires_verification",
+      "evidence": "vm.runInContext('safeEval(orderLinesData)', sandbox, {timeout:2000}) — ввод из body.orderLinesData исполняется как JS. notevil + vm снижают риск, но vm не является границей безопасности; обход notevil динамически не проверялся (эндпоинт требует isAuthorized()).",
+      "recommendation": "Полностью отказаться от eval: парсить orderLinesData как JSON/CSV со схемой валидации."
     },
     {
-      "title": "Directory listing enabled for /encryptionkeys/",
-      "type": "information_disclosure",
+      "title": "DoS через загрузку CPU в b2b-заказе (бесконечный цикл)",
+      "severity": "MEDIUM",
+      "category": "Denial of Service",
+      "location": "/app/juice-shop/routes/b2bOrder.ts:23",
+      "status": "requires_verification",
+      "evidence": "Таймаут 2000 мс на запрос; код отдельно обрабатывает 'Script execution timed out' и 'Infinite loop detected'. Многопоточная отправка таких запросов может деградировать event loop; количественных замеров не делалось.",
+      "recommendation": "Снизить таймаут, rate limit на /b2b/v2/orders, убрать исполнение кода."
+    },
+    {
+      "title": "SSRF: сервер загружает произвольный URL из imageUrl",
       "severity": "HIGH",
-      "location": "http://juice-shop:3000/encryptionkeys/",
-      "tool": "http_request",
-      "evidence": "HTTP 200, <title>listing directory /encryptionkeys/</title>. В server.ts: app.use('/encryptionkeys', serveIndexMiddleware, serveIndex('encryptionkeys', ...)). В каталоге на файловой системе лежат jwt.pub и premium.key.",
-      "status": "confirmed",
-      "description": "Подтверждён анонимный листинг каталога с криптографическими материалами. Фактическая выдача содержимого premium.key в рамках выполненных запросов не проверялась — требует отдельной проверки (см. ограничения).",
-      "recommendation": "Отключить serveIndex для этого пути, убрать ключи из раздаваемого каталога, ограничить доступ, ротировать затронутые ключи."
+      "category": "SSRF",
+      "location": "/app/juice-shop/routes/profileImageUrlUpload.ts:18-27 (POST /profile/image/url)",
+      "status": "confirmed (code review)",
+      "evidence": "const url = req.body.imageUrl; ... const response = await fetch(url) — нет проверки схемы/хоста/IP/редиректов. Расширение берётся из suffix URL и подставляется в имя файла записи. При ошибке URL сохраняется в profileImage как есть (дальнейшая SSRF/инъекция в рендер).",
+      "recommendation": "Allowlist схем http/https, блокировка приватных/loopback-диапазонов и metadata-endpoint, запрет редиректов, лимит размера, whitelist хостов."
     },
     {
-      "title": "Потенциальный path traversal в serveKeyFiles",
-      "type": "vulnerability",
+      "title": "Обход allowlist расширений через null byte в /ftp/:file",
       "severity": "HIGH",
-      "location": "/app/juice-shop/routes/keyServer.ts",
-      "tool": "code_review",
-      "evidence": "const file = params.file; if (!file.includes('/')) { res.sendFile(path.resolve('encryptionkeys/', file)) } else { res.status(403) }",
-      "status": "requires_verification",
-      "description": "Проверяется только наличие прямого слэша; нет канонизации и проверки, что итоговый путь остаётся внутри encryptionkeys/. Попытка GET /encryptionkeys/../../package.json успешного выхода за каталог не дала (вернулся SPA index.html — server.ts нормализует повторяющиеся слэши), поэтому эксплуатация не доказана.",
-      "recommendation": "Allowlist допустимых имён файлов, path.basename, после path.resolve проверять префикс разрешённого каталога, отклонять '..', '\\', абсолютные пути и URL-кодированные разделители."
+      "category": "Improper Input Validation / Information Disclosure",
+      "location": "/app/juice-shop/routes/fileServer.ts:24-33 + lib/insecurity.ts cutOffPoisonNullByte",
+      "status": "confirmed (code review)",
+      "evidence": "Проверка endsWithAllowlistedFileType(file) выполняется ДО file = security.cutOffPoisonNullByte(file); далее res.sendFile(path.resolve('ftp/', file)). В коде прямо проверяются 'package.json.bak', 'coupons_2013.md.bak', 'suspicious_errors.yml', 'eastere.gg' как штатно доступные после отсечения — т.е. обход allowlist работает.",
+      "recommendation": "Сначала канонализировать имя (удалять %00), затем проверять расширение; использовать path.basename + containment/realpath-проверку."
     },
     {
-      "title": "curl или wget output piped directly into a shell in GitHub Actions",
-      "type": "curl_pipe_shell",
+      "title": "Недостаточная защита от path traversal в fileServer / logfileServer / keyServer",
+      "severity": "MEDIUM",
+      "category": "Path Traversal",
+      "location": "/app/juice-shop/routes/fileServer.ts:14; routes/logfileServer.ts:13; routes/keyServer.ts:13",
+      "status": "requires_verification",
+      "evidence": "Единственная проверка — if (!file.includes('/')). Обратный слеш, '..' без слешей и особенности path.resolve на Windows не проверялись; server.ts нормализует только дубликаты слэшей (req.url.replace(/[/]+/g,'/')). Динамическая эксплуатация не проверялась (стенд не запускался).",
+      "recommendation": "path.basename() + канонический resolve + строгая проверка, что итоговый путь внутри базового каталога."
+    },
+    {
+      "title": "Open redirect: allowlist проверяется через String.includes",
+      "severity": "MEDIUM",
+      "category": "Open Redirect",
+      "location": "/app/juice-shop/lib/insecurity.ts:104-121 (GET /redirect?to=)",
+      "status": "confirmed (code review)",
+      "evidence": "isRedirectAllowed: allowed = allowed || url.includes(allowedUrl) — любой URL, содержащий разрешённую подстроку, проходит (напр. https://evil.example/?x=https://github.com/juice-shop/juice-shop) и передаётся в res.redirect(toUrl). Дополнительно allowlist содержит крипто-адреса (redirectCryptoCurrencyChallenge).",
+      "recommendation": "Парсить URL и сравнивать origin/путь точно (new URL(to).origin === allowed.origin), либо использовать маппинг ключей на серверные URL."
+    },
+    {
+      "title": "Подделка continue code: захардкоженный salt + маршрут без авторизации",
+      "severity": "MEDIUM",
+      "category": "Broken Access Control",
+      "location": "/app/juice-shop/routes/restoreProgress.ts:11,17,41,60 + server.ts (PUT /rest/continue-code/apply/:continueCode, /rest/continue-code-findIt/apply/, /rest/continue-code-fixIt/apply/)",
+      "status": "confirmed (code review)",
+      "evidence": "new Hashids('this is my salt', ...), 'this is the salt for findIt challenges', 'yet another salt for the fixIt challenges' — секреты в открытом коде. Маршруты app.put('/rest/continue-code*/apply/:continueCode', ...) зарегистрированы БЕЗ security.isAuthorized()/appendUserId, т.е. доступны неаутентифицированно; декодированные id напрямую помечают челленджи решёнными (challengeUtils.solve(challenge, true)).",
+      "recommendation": "Требовать аутентификацию, привязывать continue code к пользователю, использовать серверный секрет из env и подпись (HMAC) вместо Hashids с публичным salt."
+    },
+    {
+      "title": "Отсутствие привязки автора отзыва к сессии (подделка автора)",
+      "severity": "MEDIUM",
+      "category": "Broken Access Control / Data Integrity",
+      "location": "/app/juice-shop/routes/createProductReviews.ts:15-30 (PUT /rest/products/:id/reviews)",
+      "status": "confirmed (code review)",
+      "evidence": "reviewsCollection.insert({ product: req.params.id, message: req.body.message, author: req.body.author, ... }) — author берётся из тела; расхождение с email аутентифицированного пользователя только засчитывает challenge (solveIf), но не блокирует запись.",
+      "recommendation": "Брать автора из сессии (user.data.email) и отклонять запрос при несовпадении; валидировать product/message."
+    },
+    {
+      "title": "Создание отзыва доступно без аутентификации",
+      "severity": "MEDIUM",
+      "category": "Broken Access Control",
+      "location": "server.ts: app.put('/rest/products/:id/reviews', utils.asyncHandler(createProductReviews()))",
+      "status": "confirmed (code review)",
+      "evidence": "В отличие от PATCH/POST /rest/products/reviews (security.isAuthorized()), на PUT-маршрут middleware авторизации не повешен; в обработчике user может быть undefined, запись в MongoDB выполняется.",
+      "recommendation": "Добавить security.isAuthorized() на создание отзывов."
+    },
+    {
+      "title": "Недостаточная валидация данных, записываемых в MongoDB",
+      "severity": "MEDIUM",
+      "category": "Improper Input Validation / NoSQL",
+      "status": "requires_verification",
+      "location": "/app/juice-shop/routes/createProductReviews.ts:24-30",
+      "evidence": "req.params.id, req.body.message, req.body.author передаются в insert() без схемной валидации; тип-коэрция драйвера и последующие find()-запросы (showProductReviews, dataExport) не анализировались динамически. Динамическая NoSQL-проверка на этом стенде не выполнялась.",
+      "recommendation": "Схема/валидатор (joi/zod) перед записью, строгая типизация полей, проверка на операторы-объекты в строковых полях."
+    },
+    {
+      "title": "CORS: разрешены все источники",
+      "severity": "MEDIUM",
+      "category": "Security Misconfiguration",
+      "location": "server.ts: app.options('*', cors()); app.use(cors())",
+      "status": "confirmed (code review)",
+      "evidence": "Комментарий в коде: 'Bludgeon solution for possible CORS problems: Allow everything!' — глобальный cors() без allowlist origin/credentials.",
+      "recommendation": "Строгий allowlist origin, явные методы/заголовки, аккуратность с credentials."
+    },
+    {
+      "title": "Эндпоинт /metrics доступен без аутентификации",
+      "severity": "MEDIUM",
+      "category": "Information Disclosure",
+      "location": "server.ts: app.get('/metrics', utils.asyncHandler(metrics.serveMetrics()))",
+      "status": "confirmed (code review)",
+      "evidence": "Маршрут зарегистрирован без security.isAuthorized()/ролевых middleware (в коде помечен vuln-line exposedMetricsChallenge); Prometheus-метрики включают пользовательские/бизнес-показатели.",
+      "recommendation": "Allowlist по сети/отдельный внутренний порт/токен; ограничить набор метрик."
+    },
+    {
+      "title": "Административные эндпоинты доступны без проверки роли",
+      "severity": "MEDIUM",
+      "category": "Broken Access Control",
+      "location": "server.ts: GET /rest/admin/application-version, GET /rest/admin/application-configuration, GET /api/Users",
+      "status": "confirmed (code review)",
+      "evidence": "/rest/admin/* зарегистрированы без security.isAuthorized() и без проверки роли admin. Для /api/Users стоит только isAuthorized(), который (lib/insecurity.ts) проверяет лишь валидность JWT через expressJwt — роль не проверяется, поэтому любой аутентифицированный пользователь читает список всех пользователей.",
+      "recommendation": "Разделить аутентификацию и авторизацию: middleware проверки roles.admin для /rest/admin/* и /api/Users."
+    },
+    {
+      "title": "Обход rate limiting сброса пароля через X-Forwarded-For",
+      "severity": "MEDIUM",
+      "category": "Broken Authentication / Rate Limit Bypass",
+      "location": "server.ts: app.enable('trust proxy') + rateLimit('/rest/user/reset-password', keyGenerator: headers['X-Forwarded-For'] ?? ip)",
+      "status": "confirmed (code review)",
+      "evidence": "Ключ лимита берётся из полностью контролируемого клиентом заголовка X-Forwarded-For, поэтому лимит 100/5 мин обходится подстановкой разных значений (в коде — vuln-line resetPasswordMortyChallenge).",
+      "recommendation": "Настроить trust proxy по доверенным подсетям, ключ считать по проверяемому IP/сессии, добавить блокировки и алерты на брутфорс."
+    },
+    {
+      "title": "Открытый листинг каталогов /ftp, /support/logs, /encryptionkeys, /infrastructure, /.well-known",
+      "severity": "MEDIUM",
+      "category": "Information Disclosure / Directory Listing",
+      "location": "server.ts (serveIndex для /ftp, /support/logs, /encryptionkeys, /.well-known, /infrastructure)",
+      "status": "confirmed (code review)",
+      "evidence": "serveIndex(...) подключен без авторизации; для /infrastructure отдельный обработчик отдаёт содержимое .tf/.yml/Dockerfile (удаляя только комментарии vuln-code-snippet). В /ftp лежат acquisitions.md, incident-support.kdbx, *.bak, suspicious_errors.yml.",
+      "recommendation": "Отключить serveIndex для служебных каталогов, убрать из веб-корня бэкапы/ключи/логи, IaC не отдавать по HTTP."
+    },
+    {
+      "title": "Слабый секрет подписи cookie",
+      "severity": "LOW",
+      "category": "Cryptographic Issues",
+      "location": "server.ts: app.use(cookieParser('kekse'))",
+      "status": "confirmed (code review)",
+      "evidence": "Секрет подписи cookie захардкожен и тривиально подбирается.",
+      "recommendation": "Длинный криптостойкий секрет из env/secret-хранилища, ротация."
+    },
+    {
+      "title": "Захардкоженная мнемоническая фраза Ethereum",
       "severity": "HIGH",
-      "location": "/app/juice-shop/.github/workflows/ci.yml:359",
-      "tool": "run_semgrep (yaml.github-actions.security.gha-curl-pipe-shell)",
-      "evidence": "A `run:` step pipes the output of `curl` or `wget` directly into a shell interpreter (pattern 'curl | bash').",
-      "status": "requires_verification",
-      "description": "Сканер зафиксировал загрузку удалённого скрипта и его исполнение в CI. Реальный URL и источник в предоставленном сниппете не видны, поэтому степень риска (доверенный ли источник) не установлена.",
-      "recommendation": "Сначала скачивать скрипт, проверять контрольную сумму/подпись, затем исполнять; предпочесть закреплённые (по SHA) доверенные действия или вендорный скрипт."
+      "category": "Hardcoded Secret",
+      "location": "/app/juice-shop/routes/checkKeys.ts:11 (POST /rest/web3/submitKey)",
+      "status": "confirmed (code review)",
+      "evidence": "const mnemonic = 'purpose betray marriage blame crunch monitor spin slide donate sport lift clutch' → HDNodeWallet.fromPhrase(mnemonic) даёт приватный ключ; эндпоинт без авторизации и с прямым сравнением req.body.privateKey === privateKey (oracle).",
+      "recommendation": "Убрать мнемонику из кода, использовать secret-хранилище, убрать сравнение «в лоб» / oracle-ответы."
     },
     {
-      "title": "Открытый листинг директории /ftp/",
-      "type": "directory_listing",
+      "title": "MD5 для хеширования паролей и захардкоженный HMAC-ключ",
+      "severity": "HIGH",
+      "category": "Cryptographic Issues",
+      "location": "/app/juice-shop/lib/insecurity.ts:38-39",
+      "status": "confirmed (code review)",
+      "evidence": "hash = crypto.createHash('md5') (используется для паролей в login.ts и для deluxeToken/order-номеров); hmac = crypto.createHmac('sha256', 'pa4qacea4VK9t9nGv7yZtwmj') — ключ в открытом коде; deluxeToken() дополнительно подписывается приватным RSA-ключом из исходников.",
+      "recommendation": "bcrypt/argon2 для паролей, секреты HMAC — из env, ротация ключей."
+    },
+    {
+      "title": "Math.random()/pseudoRandomBytes в генерации идентификаторов",
+      "severity": "LOW",
+      "category": "Cryptographic Issues",
+      "location": "data/datacreator.ts:305,323,381,755; frontend/src/app/Services/conversation-storage.service.ts:17; frontend/src/app/chatbot/chat-welcome-screen.component.ts:71; frontend/.../coding-challenge-fix-it.component.ts:120",
+      "status": "requires_verification (SAST-находки, контекст — генерация тестовых данных/UI)",
+      "evidence": "Semgrep/njsscan: node_insecure_random_generator в перечисленных строках. Для datacreator.ts это генерация демо-данных, а не токенов; для токенов используется JWT/RS256.",
+      "recommendation": "Для любых security-значимых значений — crypto.randomBytes; Math.random оставить только для UI/демо."
+    },
+    {
+      "title": "Небезопасное сравнение строк (timing attack) во фронтенде",
+      "severity": "LOW",
+      "category": "Cryptographic Issues",
+      "location": "frontend/src/app/change-password/change-password.component.ts:139; forgot-password.component.ts:140; register.component.ts:109",
+      "status": "requires_verification (клиентская валидация, не security-граница)",
+      "evidence": "Semgrep/njsscan: node_timing_attack на ===/== в компонентах Angular (совпадение паролей/повторов на клиенте).",
+      "recommendation": "Сравнения секретов выполнять только на сервере через crypto.timingSafeEqual; клиентские проверки — UX, не защита."
+    },
+    {
+      "title": "Захардкоженные тестовые учётные данные во фронтенде",
+      "severity": "LOW",
+      "category": "Hardcoded Credentials",
+      "location": "frontend/src/app/login/login.component.ts:62-63 (testingUsername/testingPassword), строки 137-138 register.component.spec.ts и др.",
+      "status": "confirmed (чтение файла)",
+      "evidence": "public testingUsername = 'testing@juice-sh.op'; public testingPassword = 'IamUsedForTesting' — опубликованы в клиентском бандле; Semgrep помечает node_password ERROR.",
+      "recommendation": "Не встраивать рабочие креды в клиентский код; тестовые аккаунты отключать/не создавать в публичных окружениях."
+    },
+    {
+      "title": "Захардкоженные пароли демо-пользователей в маршруте логина",
       "severity": "MEDIUM",
-      "location": "http://juice-shop:3000/ftp/",
-      "tool": "test_ftp_directory_listing",
-      "evidence": "<title>listing directory /ftp/</title>; в листинге видны acquisitions.md, incident-support.kdbx, suspicious_errors.yml, *.bak, quarantined malware-ссылки.",
-      "status": "confirmed",
-      "description": "serveIndex('ftp') отдаёт анонимный список файлов. robots.txt запрещает /ftp, но это не механизм контроля доступа.",
-      "recommendation": "Отключить directory listing, убрать из web-root рабочие/резервные файлы и хранилище паролей (.kdbx)."
+      "category": "Hardcoded Credentials",
+      "location": "/app/juice-shop/routes/login.ts:60-70 (verifyPreLoginChallenges)",
+      "status": "confirmed (чтение файла)",
+      "evidence": "В открытом коде перечислены соответствия email→пароль для admin@, support@, mc.safesearch@, amy@, J12934@, testing@ и др. (например admin@juice-sh.op / admin123).",
+      "recommendation": "Для production — не хранить креды в коде; сменить все демо-пароли и отключить challenge-логику."
     },
     {
-      "title": "Directory listing enabled for /support/logs/",
-      "type": "information_disclosure",
+      "title": "Потенциально небезопасный парсинг YAML (swagger.yml, codefixes .info.yml)",
       "severity": "MEDIUM",
-      "location": "http://juice-shop:3000/support/logs/",
-      "tool": "http_request",
-      "evidence": "HTTP 200, <title>listing directory /support/logs/</title>. В server.ts: serveIndex('logs', ...) + app.use('/support/logs', verify.accessControlChallenges()).",
-      "status": "confirmed",
-      "description": "Листинг каталога логов доступен анонимно (защитный middleware verify.accessControlChallenges() относится к игровым чек-лейджам и доступ к листингу не блокирует). Содержимое конкретных логов в выполненных запросах не извлекалось.",
-      "recommendation": "Отключить листинг и раздачу логов из web-root, писать логи вне публичных путей, ограничить доступ."
+      "category": "Insecure Deserialization",
+      "location": "server.ts: yaml.load(fs.readFileSync('./swagger.yml','utf8')); routes/vulnCodeSnippet.ts: yaml.load(...); routes/fileUpload.ts handleYamlUpload",
+      "status": "requires_verification",
+      "evidence": "Используется js-yaml load(). Для js-yaml v4 load() по умолчанию безопасен (без произвольных тегов), однако версия библиотеки и обработка загружаемого пользователем YAML (handleYamlUpload, test/files/yamlBomb.yml) не проверены динамически.",
+      "recommendation": "Подтвердить версию js-yaml, использовать DEFAULT_SCHEMA/SAFE_SCHEMA, лимитировать размер и глубину YAML, rate limit на /file-upload."
     },
     {
-      "title": "GitHub Actions uses mutable action tag or branch reference",
-      "type": "mutable_github_action_reference",
+      "title": "Потенциальное раскрытие стека вызовов через errorhandler",
+      "severity": "LOW",
+      "category": "Information Disclosure",
+      "location": "server.ts: const errorhandler = require('errorhandler'); app.use(errorhandler())",
+      "status": "requires_verification",
+      "evidence": "errorhandler подключается в configureApp() безусловно; в коде нет явной проверки NODE_ENV==='production' для этого middleware.",
+      "recommendation": "Подключать errorhandler только в development; в production — обработчик без стека и внутренних деталей."
+    },
+    {
+      "title": "Потенциальный IDOR/BAC в истории заказов и статусе доставки",
+      "severity": "HIGH",
+      "category": "Broken Access Control",
+      "location": "server.ts: GET /rest/order-history, GET /rest/order-history/orders, PUT /rest/order-history/:id/delivery-status",
+      "status": "requires_verification",
+      "evidence": "allOrders и toggleDeliveryStatus защищены только security.isAccounting() (роль из JWT), а GET /rest/order-history зарегистрирован БЕЗ security.isAuthorized() и без appendUserId — реализация routes/orderHistory.ts динамически не проверялась, поэтому факт IDOR не доказан.",
+      "recommendation": "Проверить привязку заказов к текущему пользователю в orderHistory.ts; добавить isAuthorized() и серверную проверку владельца."
+    },
+    {
+      "title": "Потенциальное повышение привилегий в deluxe-подписке",
       "severity": "MEDIUM",
-      "location": "/app/juice-shop/.github/workflows/ci.yml:188",
-      "tool": "run_semgrep (github-actions-mutable-action-tag)",
-      "evidence": "Шаг workflow ссылается на действие по mutable-тегу/ветке вместо закреплённого commit SHA.",
+      "category": "Privilege Escalation",
+      "location": "server.ts: GET/POST /rest/deluxe-membership; routes/deluxe.ts, lib/insecurity.ts isDeluxe/deluxeToken",
       "status": "requires_verification",
-      "description": "Тег/ветка может быть переназначен владельцем действия, что открывает путь к supply-chain атаке на CI. Конкретное действие и версия в предоставленном сниппете не видны.",
-      "recommendation": "Закреплять действия по commit SHA, обновлять через контролируемый процесс (Dependabot/Renovate)."
+      "evidence": "deluxeToken(email) = HMAC(email+role, приватным ключом из исходников); логика проверки оплаты в routes/deluxe.ts не анализировалась динамически.",
+      "recommendation": "Проверить серверную валидацию оплаты; вынести ключ HMAC из кода; не строить авторизацию на клиентском токене."
     },
     {
-      "title": "GitHub Actions uses mutable action tag or branch reference",
-      "type": "mutable_github_action_reference",
+      "title": "Потенциальный обход image captcha",
       "severity": "MEDIUM",
-      "location": "/app/juice-shop/.github/workflows/codeql-analysis.yml:23",
-      "tool": "run_semgrep (github-actions-mutable-action-tag)",
-      "evidence": "Шаг workflow ссылается на действие по mutable-тегу/ветке вместо закреплённого commit SHA.",
+      "category": "Broken Authentication",
+      "location": "server.ts: POST /rest/user/data-export → verifyImageCaptcha(); routes/imageCaptcha.ts",
       "status": "requires_verification",
-      "description": "Аналогично: риск подмены кода действия между релизами. Точное действие/версия в сниппете не раскрыты.",
-      "recommendation": "Закреплять действия по commit SHA, обновлять через контролируемый процесс."
+      "evidence": "verifyImageCaptcha вызывается отдельным middleware перед dataExport; реализация (одноразовость, привязка к сессии) не проверялась.",
+      "recommendation": "Одноразовость, привязка к сессии, серверная проверка состояния, срок жизни ответа."
     },
     {
-      "title": "GitHub Actions uses mutable action tag or branch reference",
-      "type": "mutable_github_action_reference",
+      "title": "Потенциальные уязвимости в маршрутах загрузки файлов (ZIP/XML/YAML)",
+      "severity": "HIGH",
+      "category": "File Upload / XXE / DoS",
+      "location": "server.ts: POST /file-upload (ensureFileIsPassed, checkUploadSize, checkFileType, handleZipFileUpload, handleXmlUpload, handleYamlUpload)",
+      "status": "requires_verification",
+      "evidence": "routes/fileUpload.ts не читался; в test/files есть zip-bomb/passwordProtected.zip, xxeBillionLaughs.xml, yamlBomb.yml — косвенно указывает на существующие векторы. Динамические проверки на работающем стенде не выполнялись.",
+      "recommendation": "Проверить fileUpload.ts: лимиты распаковки, безопасный парсинг XML/YAML, хранение вне web-root, антивирус/карантин."
+    },
+    {
+      "title": "Потенциальные уязвимости в загрузке изображений профиля",
       "severity": "MEDIUM",
-      "location": "/app/juice-shop/.github/workflows/codeql-analysis.yml:34",
-      "tool": "run_semgrep (github-actions-mutable-action-tag)",
-      "evidence": "Ещё один шаг с ссылкой на действие по mutable-тегу/ветке (в том же workflow есть и строка 36 с тем же правилом).",
-      "status": "requires_verification",
-      "description": "Несколько срабатываний одного правила в одном workflow — это одна категория проблемы, а не несколько независимых уязвимостей; сохранено отдельной записью для полноты, но устраняется общим фиксом.",
-      "recommendation": "Единый фикс: закрепить все действия в workflow по commit SHA."
+      "category": "File Upload / SSRF",
+      "location": "server.ts: POST /profile/image/file, POST /profile/image/url",
+      "status": "requires_verification (SSRF-часть подтверждена отдельно)",
+      "evidence": "profileImageFileUpload не читался; multer для /profile/image/file использует checkFileType, но проверка содержимого (magic bytes) не подтверждена. SSRF в profileImageUrlUpload подтверждён отдельной находкой.",
+      "recommendation": "Проверять содержимое, перекодировать изображения, хранить вне web-root, запретить SVG-исполнение."
     },
     {
-      "title": "Отсутствует Content-Security-Policy",
-      "type": "missing_security_header",
+      "title": "Потенциальное раскрытие исходного кода через /snippets/*",
       "severity": "MEDIUM",
-      "location": "http://juice-shop:3000/",
-      "tool": "check_security_headers",
-      "evidence": "[MISSING] CSP. В server.ts подключены только helmet.noSniff() и helmet.frameguard(); helmet.xssFilter() намеренно закомментирован.",
-      "status": "confirmed",
-      "description": "Усиливает риск эксплуатации XSS (в т.ч. хранимого через API-ответы).",
-      "recommendation": "Включить helmet.contentSecurityPolicy() с корректными директивами (default-src 'self', ограничения script-src/style-src, nonce/hash)."
+      "category": "Information Disclosure",
+      "location": "server.ts: GET /snippets/:challenge, GET /snippets/fixes/:key, POST /snippets/verdict, POST /snippets/fixes",
+      "status": "requires_verification",
+      "evidence": "serveCodeSnippet/serveCodeFixes отдают фрагменты исходного кода и варианты исправлений; в vulnCodeSnippet.ts путь формируется из req-параметра ('./data/static/codefixes/' + key + '.info.yml') без whitelist (есть только fs.stat/regExp-ограничения на уровне getCodeChallenges). Динамическая проверка не выполнялась.",
+      "recommendation": "Whitelist challengeKey, доступ по роли, не отдавать исправления/подсказки неаутентифицированным."
     },
     {
-      "title": "Отсутствует Strict-Transport-Security",
-      "type": "missing_security_header",
+      "title": "Потенциально небезопасная интеграция чат-бота с LLM",
       "severity": "MEDIUM",
-      "location": "http://juice-shop:3000/",
-      "tool": "check_security_headers",
-      "evidence": "[MISSING] HSTS",
+      "category": "SSRF / Prompt Injection",
+      "location": "config/default.yml: chatBot.llmApiUrl 'http://localhost:11434/v1'; routes/chat.ts",
       "status": "requires_verification",
-      "description": "Тестирование выполнялось по HTTP; HSTS имеет смысл и проверяется только на HTTPS-эндпоинте.",
-      "recommendation": "Включить Strict-Transport-Security на HTTPS (включая includeSubDomains/preload после проверки)."
+      "evidence": "LLM вызывается по http (без TLS) на localhost; routes/chat.ts и наличие системного промпта (test/server/system-prompt-extraction.unit.test.ts) указывают на риск prompt injection/SSRF. Реализация не анализировалась.",
+      "recommendation": "Allowlist llmApiUrl, HTTPS, фильтрация ввода, минимизация чувствительного контекста, изоляция инструментов LLM."
     },
     {
-      "title": "CORS policy allows any origin",
-      "type": "misconfiguration",
+      "title": "Локальное резервное копирование прогресса включено",
       "severity": "MEDIUM",
-      "location": "все проверенные эндпоинты (server.ts: app.options('*', cors()); app.use(cors()))",
-      "tool": "http_request",
-      "evidence": "Заголовок \"Access-Control-Allow-Origin: *\" присутствовал во всех выполненных ответах; в коде — cors() без origin-ограничений.",
+      "category": "Information Disclosure",
+      "location": "config/default.yml: localBackupEnabled: true",
       "status": "requires_verification",
-      "description": "Любой origin может читать ответы. Доказательств чтения чувствительных данных с credentials в рамках проверки нет (токен передаётся через Authorization-заголовок, а не cookie), поэтому статус — требует проверки.",
-      "recommendation": "Allowlist доверенных origins, не сочетать '*' с Access-Control-Allow-Credentials, ограничить набор методов/заголовков."
+      "evidence": "Функция restoreProgress/continueCode + localBackupEnabled; место и способ хранения бэкапа не проверялись (test/files/outdatedLocalBackup.json, validLocalBackup.json).",
+      "recommendation": "Ограничить доступ к бэкапам, шифровать, отключать в production."
     },
     {
-      "title": "Отсутствует Referrer-Policy",
-      "type": "missing_security_header",
-      "severity": "LOW",
-      "location": "http://juice-shop:3000/",
-      "tool": "check_security_headers",
-      "evidence": "[MISSING] Referrer-Policy",
-      "status": "confirmed",
-      "description": "Возможна утечка реферера на внешние ресурсы.",
-      "recommendation": "Установить Referrer-Policy: strict-origin-when-cross-origin."
-    },
-    {
-      "title": "Отсутствует Permissions-Policy",
-      "type": "missing_security_header",
-      "severity": "LOW",
-      "location": "http://juice-shop:3000/",
-      "tool": "check_security_headers",
-      "evidence": "[MISSING] Permissions-Policy (присутствует только устаревший Feature-Policy: payment 'self')",
-      "status": "confirmed",
-      "description": "Современный аналог Feature-Policy не отдаётся.",
-      "recommendation": "Добавить Permissions-Policy, ограничив camera/microphone/geolocation/payment и др."
-    },
-    {
-      "title": "security.txt опубликован",
-      "type": "information_disclosure",
-      "severity": "LOW",
-      "location": "http://juice-shop:3000/.well-known/security.txt",
-      "tool": "test_security_txt",
-      "evidence": "Найдены обязательные поля: Contact: mailto:donotreply@owasp-juice.shop и Expires: Sun, 28 Nov 2027 17:31:44 GMT; дополнительно Encryption, Acknowledgements, Preferred-languages, Hiring, Csaf.",
-      "status": "confirmed",
-      "description": "Подтверждено наличие корректно заполненного security.txt (это соответствие практике disclosure, а не уязвимость). Отмечено в отчёте как informational.",
-      "recommendation": "Поддерживать Contact/Expires актуальными; в Csaf-поле использовать публичный baseUrl вместо localhost:3000."
-    },
-    {
-      "title": "Prometheus metrics endpoint exposes application telemetry without visible authentication",
-      "type": "information_disclosure",
-      "severity": "LOW",
-      "location": "http://juice-shop:3000/metrics",
-      "tool": "http_request (подтверждено test_ffuf: status=200, length=26405)",
-      "evidence": "GET /metrics без учётных данных -> HTTP 200, Content-Type: text/plain; version=0.0.4. Тело: juiceshop_llm_input_tokens_total, juiceshop_llm_output_tokens_total, http_requests_count{status_code=\"2XX\"}, juiceshop_startup_duration_seconds{task=\"datacreator\"} и др.",
+      "title": "HTML в конфигурации welcomeBanner (риск XSS при изменении конфигурации)",
+      "severity": "MEDIUM",
+      "category": "XSS",
+      "location": "config/default.yml: application.welcomeBanner.message",
       "status": "requires_verification",
-      "description": "Эндпоинт подтверждённо доступен анонимно и раскрывает внутреннюю телеметрию (метрики стартапа, счётчики запросов, LLM-токены). Является ли это политикой публичного доступа — требует решения владельца.",
-      "recommendation": "Вынести /metrics на отдельный внутренний интерфейс/порт, добавить аутентификацию или сетевые ограничения, отключить в production."
+      "evidence": "Сообщение содержит HTML и рендерится фронтендом; конфигурация доступна на чтение через GET /rest/admin/application-configuration (без проверки роли — см. соответствующую находку). Динамическое исполнение в браузере не проверялось.",
+      "recommendation": "Экранировать/санитизировать вывод конфигурации, ограничить чтение конфигурации ролью admin."
     },
     {
-      "title": "Verbose error page discloses application and framework version",
-      "type": "information_disclosure",
-      "severity": "LOW",
-      "location": "страницы ошибок (проверено на 401 и 500)",
-      "tool": "http_request",
-      "evidence": "Тело 401: 'OWASP Juice Shop (Express ^4.22.1)', 'UnauthorizedError: No Authorization header was found'. Тело 500: 'OWASP Juice Shop (Express ^4.22.1)', 'Error: SQLITE_ERROR: near \"UNION\": syntax error'.",
-      "status": "confirmed",
-      "description": "errorhandler/дефолтный обработчик раскрывают имя приложения, версию Express и внутренние сообщения SQL-ошибок, что упрощает подбор векторов.",
-      "recommendation": "Запустить приложение в production-режиме, кастомный error-handler без стеков и версий, единая generic-страница ошибки."
+      "title": "Отсутствует Content-Security-Policy и отключён xssFilter",
+      "severity": "MEDIUM",
+      "category": "Security Misconfiguration",
+      "location": "server.ts: app.use(helmet.noSniff()); app.use(helmet.frameguard()); // app.use(helmet.xssFilter())",
+      "status": "confirmed (code review; заголовки не проверялись на работающем стенде)",
+      "evidence": "Из helmet подключены только noSniff и frameguard; CSP не настроен, xssFilter закомментирован с комментарием '= no protection from persisted XSS via RESTful API'. Это усиливает эффект от stored XSS/HTML-инъекций в отзывах.",
+      "recommendation": "Включить строгую CSP (без unsafe-inline), X-Frame-Options/frame-ancestors, Referrer-Policy, HSTS на TLS."
     },
     {
-      "title": "Отсутствует устаревший заголовок X-XSS-Protection",
-      "type": "missing_security_header",
+      "title": "Отключён safetyMode в конфигурации unsafe.yml",
+      "severity": "MEDIUM",
+      "category": "Security Misconfiguration",
+      "location": "/app/juice-shop/config/unsafe.yml",
+      "status": "confirmed (чтение файла); применение — requires_verification",
+      "evidence": "challenges: safetyMode: disabled — отключает защитный режим челленджей (в т.ч. блокировку разрушительных сценариев). Активируется только при запуске с NODE_ENV=unsafe.",
+      "recommendation": "Никогда не использовать unsafe.yml в публичных/продакшен-развёртываниях; держать safetyMode включённым."
+    },
+    {
+      "title": "В GitLab CI отключены тесты и DAST, часть путей исключена из SAST",
       "severity": "LOW",
-      "location": "http://juice-shop:3000/",
-      "tool": "check_security_headers",
-      "evidence": "[MISSING] X-XSS-Protection (legacy)",
+      "category": "Security Misconfiguration (CI/CD)",
+      "location": "/app/juice-shop/.gitlab-ci.yml",
+      "status": "confirmed (чтение файла)",
+      "evidence": "variables: TEST_DISABLED: 'true', DAST_DISABLED: 'true', SAST_EXCLUDED_PATHS: 'frontend/src/assets/private/**' при подключённом шаблоне Auto-DevOps.",
+      "recommendation": "Включить SAST/DAST/тесты для основных веток, пересмотреть исключения путей."
+    },
+    {
+      "title": "В CodeQL отключён security-запрос js/missing-rate-limiting",
+      "severity": "MEDIUM",
+      "category": "Security Control Bypass (CI/CD)",
+      "location": "/app/juice-shop/.github/workflows/codeql-analysis.yml:26-30",
+      "status": "confirmed (чтение файла)",
+      "evidence": "query-filters: - exclude: id: js/missing-rate-limiting при queries: security-extended. Класс реально присутствует в проекте (см. находку об обходе rate limiting через X-Forwarded-For).",
+      "recommendation": "Убрать исключение или задокументировать компенсирующие controls; добавить отдельную проверку rate limiting."
+    },
+    {
+      "title": "CodeQL игнорирует каталог data/static/codefixes",
+      "severity": "LOW",
+      "category": "Security Control Bypass (CI/CD)",
+      "status": "confirmed (чтение файла)",
+      "evidence": "paths-ignore: - 'data/static/codefixes'. Именно там Semgrep нашёл уязвимые Sequelize-запросы (dbSchemaChallenge_1.ts:5, dbSchemaChallenge_3.ts:11, unionSqlInjectionChallenge_1.ts:6, unionSqlInjectionChallenge_3.ts:10) — они намеренно являются учебными «неправильными» фиксами.",
+      "recommendation": "Оставить исключение только с явным обоснованием; сканировать каталог отдельным профилем, чтобы не пропустить реальный код."
+    },
+    {
+      "title": "Workflow на pull_request имеет право security-events: write и выполняет autobuild",
+      "severity": "MEDIUM",
+      "category": "CI/CD Privilege",
+      "location": "/app/juice-shop/.github/workflows/codeql-analysis.yml:3-14",
       "status": "requires_verification",
-      "description": "Заголовок устарел и удалён из стандартов; его отсутствие само по себе не является уязвимостью. Реальный XSS-риск следует закрывать через CSP и экранирование.",
-      "recommendation": "Не полагаться на X-XSS-Protection; использовать CSP и безопасный вывод."
+      "evidence": "on: push, pull_request + permissions: security-events: write + шаг autobuild, обрабатывающий код из PR. Реальная возможность злоупотребления GITHUB_TOKEN из fork PR не проверялась (зависит от настроек репозитория).",
+      "recommendation": "Запускать анализ PR из форков в pull_request_target-изолированном виде или через отдельный job без write-прав; применять code scanning approvals."
     },
     {
-      "title": "Forged review / XSS (не подтверждено)",
-      "type": "potential_xss_or_review_forgery",
+      "title": "Возможное раскрытие секретов в CI/CD и артефактах",
       "severity": "LOW",
-      "location": "http://juice-shop:3000/rest/products/1/reviews",
-      "tool": "test_forged_review_xss",
-      "evidence": "status=201, forged_ok=False, xss_ok=False",
+      "category": "Information Disclosure",
+      "location": "/app/juice-shop/.github/workflows/ci.yml (secrets.HEROKU_API_KEY, DOCKERHUB_TOKEN, CYPRESS_RECORD_KEY, ALCHEMY_API_KEY, SLACK_WEBHOOK_URL), .gitlab-ci.yml",
       "status": "requires_verification",
-      "description": "Отзыв создан (201), но автоматические флаги подделки автора и stored XSS не сработали. Выполнение JS в браузере не доказано, поэтому XSS не подтверждена.",
-      "recommendation": "Ручная проверка в браузере: создать отзыв с payload и убедиться в исполнении; отдельно проверить, берётся ли author из тела запроса вместо сессии."
+      "evidence": "Секреты передаются в шаги, которые выполняют сторонние экшены и curl|sh; в e2e-шагах включён record: true (Cypress Cloud). Утечек в логах не наблюдалось — статический анализ.",
+      "recommendation": "Минимизировать secrets на шаг, mask-значения, отключить запись внешних сервисов из PR, аудит логов."
     },
     {
-      "title": "Обнаружен редирект: /media",
-      "type": "information_disclosure",
+      "title": "Возможное раскрытие модели угроз и внутренних деталей",
       "severity": "LOW",
-      "location": "http://juice-shop:3000/media",
-      "tool": "test_ffuf",
-      "evidence": "status=301, length=155",
+      "category": "Information Disclosure",
+      "location": "/app/juice-shop/threat-model.json, /app/juice-shop/SOLUTIONS.md, /app/juice-shop/ftp/suspicious_errors.yml",
       "status": "requires_verification",
-      "description": "Зафиксирован HTTP 301; Location и содержимое цели не проверялись.",
-      "recommendation": "Проверить Location-заголовок и целевой ресурс, убедиться в отсутствии открытого редиректа и утечек."
+      "evidence": "Файлы содержат описание уязвимых мест и решений. Их доступность по HTTP не проверялась (стенд не запускался); часть каталогов (/ftp, /infrastructure) открыта листингом — см. соответствующую находку.",
+      "recommendation": "Не размещать threat-model/solutions в веб-корне; ограничить доступ к документации безопасности."
     },
     {
-      "title": "Обнаружен редирект: /assets",
-      "type": "information_disclosure",
-      "severity": "LOW",
-      "location": "http://juice-shop:3000/assets",
-      "tool": "test_ffuf",
-      "evidence": "status=301, length=156",
+      "title": "Файл ctf.key в каталоге приложения",
+      "severity": "MEDIUM",
+      "category": "Information Disclosure",
+      "location": "/app/juice-shop/ctf.key",
       "status": "requires_verification",
-      "description": "Зафиксирован HTTP 301; Location и содержимое цели не проверялись.",
-      "recommendation": "Проверить Location-заголовок и целевой ресурс."
+      "evidence": "Файл присутствует в листинге каталога; чтение запрещено инструментом (access denied), содержимое и доступность через HTTP не подтверждены. Каталог /encryptionkeys открыт листингом, но ctf.key лежит в корне приложения, а не в раздаваемом каталоге.",
+      "recommendation": "Проверить содержимое и права; не хранить ключи в корне приложения, вынести в env/secret-хранилище."
     },
     {
-      "title": "Обнаружен доступный путь: /video",
-      "type": "information_disclosure",
+      "title": "Terraform-файлы могут содержать чувствительные параметры инфраструктуры",
       "severity": "LOW",
-      "location": "http://juice-shop:3000/video",
-      "tool": "test_ffuf",
-      "evidence": "status=200, length=2232676 (также /Video — регистронезависимый дубль)",
+      "category": "Information Disclosure (IaC)",
+      "location": "/app/juice-shop/terraform/, /app/juice-shop/infrastructure/terraform/",
       "status": "requires_verification",
-      "description": "Эндпоинт раздачи видео (routes/videoHandler) доступен анонимно и отдаёт ~2.2 МБ. Является ли это утечкой — не установлено.",
-      "recommendation": "Подтвердить, что раздача ресурса публична по замыслу; проверить параметр файла на path traversal."
+      "evidence": "Семантическое чтение .tf заблокировано инструментом ('файлы данного расширения не подходят для чтения'), содержимое не анализировалось. Semgrep по ним нашёл: aws-subnet-has-public-ip-address и insecure-load-balancer-tls-version (в codefixes/iacLeakedKeyChallenge_*.tf). Важно: /infrastructure раздаётся по HTTP с отдачей содержимого .tf-файлов.",
+      "recommendation": "Проверить .tf на секреты/открытые подсети и старый TLS; не раздавать IaC по HTTP; state-файлы хранить в защищённом бэкенде."
     },
     {
-      "title": "Обнаружен доступный путь: /ftp",
-      "type": "information_disclosure",
+      "title": "Semgrep: уязвимые Sequelize-запросы в учебных codefixes",
       "severity": "LOW",
-      "location": "http://juice-shop:3000/ftp",
-      "tool": "test_ffuf",
-      "evidence": "status=200, length=11308 (также /FTP)",
-      "status": "requires_verification",
-      "description": "Дублирующая запись от ffuf; по сути тот же каталог, что и подтверждённый листинг /ftp/ (см. отдельную находку). Сохранена для полноты данных инструмента.",
-      "recommendation": "См. рекомендацию к находке 'Открытый листинг директории /ftp/'."
+      "category": "SQL Injection (учебные фикстуры)",
+      "location": "data/static/codefixes/dbSchemaChallenge_1.ts:5; dbSchemaChallenge_3.ts:11; unionSqlInjectionChallenge_1.ts:6; unionSqlInjectionChallenge_3.ts:10",
+      "status": "requires_verification (не рантайм-код)",
+      "evidence": "Semgrep ERROR express-sequelize-injection в файлах codefixes. Это намеренные «неправильные» варианты coding-challenge; в рантайм-маршрутах они не импортируются напрямую (подача идёт через routes/vulnCodeFixes.ts).",
+      "recommendation": "Не считать продуктовыми уязвимостями; при необходимости исключить из отчётов SAST с явным обоснованием и не отдавать наружу через /snippets."
+    },
+    {
+      "title": "Semgrep: npm без min-release-age (supply chain)",
+      "severity": "LOW",
+      "category": "Supply Chain",
+      "location": "/app/juice-shop/.npmrc:1; /app/juice-shop/frontend/.npmrc:1",
+      "status": "confirmed (наличие конфигурации)",
+      "evidence": "В .npmrc не задан min-release-age, поэтому свежеопубликованные (в т.ч. вредоносные) версии пакетов могут попасть в сборку.",
+      "recommendation": "Добавить min-release-age = 7, lockfile + npm ci, audit/signature verification в CI."
+    },
+    {
+      "title": "security.txt: формируется маршрутом, файл в репозитории — placeholder",
+      "severity": "LOW",
+      "category": "Security Policy / Informational",
+      "location": "/app/juice-shop/.well-known/security.txt + server.ts (app.get(['/.well-known/security.txt','/security.txt']))",
+      "status": "confirmed (наличие корректного runtime-ответа); статический файл не соответствует RFC 9116",
+      "evidence": "Статический файл содержит только 'this is a placeholder and the security.txt will be delivered via a route'. Маршрут отдаёт securityTxt({contact: mailto:donotreply@owasp-juice.shop, encryption, acknowledgements, hiring, csaf, expires: now+1y}) из config/default.yml — т.е. Contact и Expires в ответе присутствуют. Дополнительно /ftp и /.well-known открыты листингом, а доступ к маршруту ограничен verify.accessControlChallenges().",
+      "recommendation": "Не хранить placeholder в веб-корне; формировать security.txt только маршрутом либо привести файл к RFC 9116 (Contact, Expires)."
     }
   ]
 }
