@@ -59,6 +59,8 @@ RUN set -eu; \
     chmod +x /usr/local/bin/nuclei; \
     nuclei -version
 
+RUN nuclei -update-templates && nuclei -cve -tl | head -5
+
 # Установка ffuf
 RUN set -eu; \
     ARCH=$(dpkg --print-architecture); \

@@ -27,7 +27,7 @@ docker compose up juice-shop
 ### Запуск агента со своей задачей без зависимостей
 ```bash
 docker compose run --rm --no-deps agent \
-  python -u cyber_agent.agent.cli.main \
+  python -m cyber_agent.agent.cli.main \
   --task "Проверь /app/target на SSRF."
 ```
 
