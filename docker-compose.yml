@@ -152,6 +152,18 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  trivy:
+    image: aquasec/trivy:0.56.2
+    container_name: trivy
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./reports:/reports
+    command: >
+      image --format json --output /reports/trivy.json
+      --severity CRITICAL,HIGH --ignore-unfixed
+      bkimminich/juice-shop:latest
+    profiles: [trivy]
+
   agent:
     build:
       context: .

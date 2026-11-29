@@ -42,6 +42,17 @@ RUN apt-get update && \
 
 WORKDIR /app
 
+# Установка Trivy
+RUN apt-get update && apt-get install -y --no-install-recommends wget gnupg ca-certificates \
+    && wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key | gpg --dearmor | tee /usr/share/keyrings/trivy.gpg > /dev/null \
+    && echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" | tee /etc/apt/sources.list.d/trivy.list \
+    && apt-get update && apt-get install -y trivy \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN trivy -v
+COPY requirements.txt .
+RUN pip install uv
+
 # Установка Nuclei
 RUN set -eu; \
     ARCH=$(dpkg --print-architecture); \
