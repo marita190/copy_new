@@ -41,6 +41,11 @@
 
 ### 3.1. Статический анализ (SAST)
 
+**run_bandit(source_path, severity = "HIGH")**
+Специализированный SAST-анализ ТОЛЬКО для Python-кода (ищет eval, pickle, слабые хеши, assert).
+Запускай с параметром `source_path="/app/..."` и `severity="HIGH"`.
+Используй перед run_semgrep, если в целевой директории (`--source`) есть Python-код.
+
 **run_semgrep(source_path, rules_path)**
 
 Запускает статический анализ исходного кода с помощью Semgrep.

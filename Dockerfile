@@ -88,11 +88,12 @@ RUN set -eu; \
     chmod +x /usr/local/bin/ffuf; \
     ffuf -V
 
+    
 COPY requirements.txt .
 RUN pip install uv
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --system -r requirements.txt && \
-    uv pip install --system semgrep
+    uv pip install --system semgrep bandit
 
 # Копирование кода агента
 COPY cyber_agent/ ./cyber_agent/
