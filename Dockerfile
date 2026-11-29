@@ -30,15 +30,23 @@ CMD ["python", "LFI_RFI_service.py"]
 # ======== основной AI-агент ========
 FROM python:3.11-slim AS agent
 
-# Системные зависимости
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         curl \
         git \
         ca-certificates \
         unzip \
-        docker.io \
+        wget \
+        gnupg \
     && rm -rf /var/lib/apt/lists/*
+
+RUN install -m 0755 -d /etc/apt/keyrings && \
+    curl -fsSL https://download.docker.com/linux/debian/gpg | gpg --dearmor -o /etc/apt/keyrings/docker.gpg && \
+    chmod a+r /etc/apt/keyrings/docker.gpg && \
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/debian $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | tee /etc/apt/sources.list.d/docker.list > /dev/null && \
+    apt-get update && \
+    apt-get install -y docker-ce-cli && \
+    rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
