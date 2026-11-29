@@ -5,23 +5,24 @@ from ._helpers import _finding
 
 
 @tool
-def run_nuclei(target_url: str, templates: str = "", severity: str = ""):
+def run_nuclei(target_url: str, tags: str = "cve,exposure,jwt,sqli,xss,lfi,misconfiguration", severity: str = "critical,high,medium"):
     """
-    запускает Nuclei по заданной цели для поиска мисконфигов,
-    открытых панелей и известных CVE
-
-    target_url - адрес цели
-    templates - путь к шаблонам, a если пусто - используются шаблоны по умолчанию
-    severity - фильтр по критичности (например critical, high, medium, low, info), a если пусто - все уровни
-
-    возвращает структурированный JSON с метаданными и списком находок в формате Finding
+    Запускает Nuclei по заданной цели для поиска мисконфигов, 
+    открытых панелей и известных CVE.
+    
+    target_url - адрес цели (например, http://juice-shop:3000)
+    tags - теги шаблонов для поиска через запятую (например: cve, jwt, sqli, xss, lfi, exposure)
+    severity - фильтр по критичности (например: critical, high, medium, low, info)
+    
+    Возвращает структурированный JSON со списком находок в формате Finding.
     """
-    cmd = ["nuclei", "-u", target_url, "-jsonl", "-silent"]
-
-    if templates:
-        cmd += ["-t", templates]
-    if severity:
-        cmd += ["-severity", severity]
+    
+    cmd = [
+        "nuclei", "-u", target_url, 
+        "-jsonl", "-silent", 
+        "-severity", severity, 
+        "-tags", tags
+    ]
 
     try:
         result = subprocess.run(
@@ -48,14 +49,13 @@ def run_nuclei(target_url: str, templates: str = "", severity: str = ""):
                 continue
 
         if not raw_findings:
-            print("находок не обнаружено")
             return json.dumps({
                 "target": target_url,
                 "tool": "run_nuclei",
                 "total_results": 0,
                 "returned_findings": 0,
                 "findings": [],
-                "message": "находок не обнаружено"
+                "message": "находок не обнаружено по заданным тегам"
             }, ensure_ascii=False)
 
         findings = []
@@ -63,7 +63,7 @@ def run_nuclei(target_url: str, templates: str = "", severity: str = ""):
             info = raw.get("info", {})
             template_id = raw.get("template-id", "unknown")
             matched_at = raw.get("matched-at", target_url)
-            severity_raw = info.get("severity", "info").lower()
+            severity_raw = str(info.get("severity", "info")).lower()
             
             severity_map = {
                 "critical": "critical",
@@ -72,15 +72,15 @@ def run_nuclei(target_url: str, templates: str = "", severity: str = ""):
                 "low": "low",
                 "info": "info"
             }
-            severity = severity_map.get(severity_raw, "info")
+            severity_final = severity_map.get(severity_raw, "info")
             
             finding = _finding(
-                title=info.get("name", f"Nuclei: {template_id}"),
-                severity=severity,
-                endpoint=matched_at,
+                title=str(info.get("name", f"Nuclei: {template_id}")),
+                severity=severity_final,
+                endpoint=str(matched_at),
                 evidence=f"template-id: {template_id}",
-                description=info.get("description", "")[:300],
-                recommendation=info.get("recommendation", "Проверить и устранить уязвимость."),
+                description=str(info.get("description", "Нет описания"))[:300],
+                recommendation=str(info.get("recommendation", "Проверить и устранить уязвимость.")),
                 status="confirmed",
                 tool="run_nuclei"
             )
@@ -96,20 +96,8 @@ def run_nuclei(target_url: str, templates: str = "", severity: str = ""):
         }, ensure_ascii=False, indent=2)
 
     except subprocess.TimeoutExpired:
-        return json.dumps({
-            "error": "таймаут выполнения nuclei (300s)",
-            "target": target_url,
-            "tool": "run_nuclei"
-        }, ensure_ascii=False)
+        return json.dumps({"error": "таймаут выполнения nuclei (300s)", "target": target_url, "tool": "run_nuclei"}, ensure_ascii=False)
     except FileNotFoundError:
-        return json.dumps({
-            "error": "nuclei не установлен или не найден в PATH",
-            "target": target_url,
-            "tool": "run_nuclei"
-        }, ensure_ascii=False)
+        return json.dumps({"error": "nuclei не установлен или не найден в PATH", "target": target_url, "tool": "run_nuclei"}, ensure_ascii=False)
     except Exception as e:
-        return json.dumps({
-            "error": f"ошибка запроса: {e}",
-            "target": target_url,
-            "tool": "run_nuclei"
-        }, ensure_ascii=False)
+        return json.dumps({"error": f"ошибка запроса: {e}", "target": target_url, "tool": "run_nuclei"}, ensure_ascii=False)

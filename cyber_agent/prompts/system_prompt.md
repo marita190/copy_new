@@ -133,11 +133,16 @@
 
 Не запускай активный режим без соответствующего разрешения.
 
-**run_nuclei(target_url, templates="")**
+**run_nuclei(target_url, tags="cve,exposure,jwt,sqli,xss,lfi,misconfiguration", severity="critical,high,medium")**
 
 Запускает Nuclei для поиска известных уязвимостей, опасных конфигураций и других проблем.
-
-Не считай отсутствие срабатываний доказательством безопасности.
+ПРАВИЛА ИСПОЛЬЗОВАНИЯ run_nuclei:
+1. Никогда не запускай run_nuclei без параметров `tags` и `severity`.
+2. Для веб-приложений всегда используй:
+   tags="cve,exposure,jwt,sqli,xss,lfi,misconfiguration"
+   severity="critical,high,medium"
+3. Пример правильного вызова: 
+   run_nuclei(target_url="http://juice-shop:3000", tags="jwt,sqli,exposure", severity="critical,high,medium")
 
 ### 3.3. Security.txt
 
