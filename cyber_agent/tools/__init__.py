@@ -24,6 +24,7 @@ from .test_xss_reflected import test_xss_reflected
 from .test_xxe_upload import test_xxe_upload
 from .rag_tool import rag_tool
 from .forge_jwt import forge_jwt_token
+from .crypto_analyze import analyze_hash, encode_decode, check_weak_crypto, analyze_certificate
 
 # Инструменты, уже существующие локально
 from .test_admin_api_unprotected import test_admin_api_unprotected
@@ -73,7 +74,11 @@ ALL_TOOLS = [
     test_ffuf,
     run_trivy_scan,
     run_bandit,
-    forge_jwt_token
+    forge_jwt_token,
+    analyze_hash,
+    encode_decode,
+    check_weak_crypto,
+    analyze_certificate
 ]
 
 __all__ = [
