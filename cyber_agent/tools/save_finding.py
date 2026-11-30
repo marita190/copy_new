@@ -1,10 +1,19 @@
 from langchain.tools import tool
 import json
+import os
 import uuid
 from pathlib import Path
 from datetime import datetime
 
-FINDINGS_FILE = Path("reports/findings.json")
+
+def get_findings_file() -> Path:
+    return Path(
+        os.getenv(
+            "CYBER_AGENT_findings_file",
+            "reports/findings.json"
+        )
+    )
+
 
 @tool
 def save_finding(
@@ -29,12 +38,13 @@ def save_finding(
     if severity not in {"LOW", "MEDIUM", "HIGH", "CRITICAL"}:
         return "ошибка: severity должен быть LOW, MEDIUM, HIGH или CRITICAL"
 
-    FINDINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    findings_file = get_findings_file()
+    findings_file.parent.mkdir(parents=True, exist_ok=True)
 
     findings = []
-    if FINDINGS_FILE.exists():
+    if findings_file.exists():
         try:
-            findings = json.loads(FINDINGS_FILE.read_text(encoding="utf-8"))
+            findings = json.loads(findings_file.read_text(encoding="utf-8"))
         except Exception:
             findings = []
 
@@ -49,7 +59,7 @@ def save_finding(
         "created_at": datetime.utcnow().isoformat() + "Z",
     }
     findings.append(finding)
-    FINDINGS_FILE.write_text(
+    findings_file.write_text(
         json.dumps(findings, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )

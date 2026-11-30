@@ -1,9 +1,9 @@
 from langchain_core.tools import tool 
 import json
+import os
 from pathlib import Path
 from datetime import datetime
 
-FINDINGS_FILE = Path("reports/findings.json")
 
 @tool
 def generate_report(
@@ -19,6 +19,14 @@ def generate_report(
     output_path — базовый путь без расширения (по умолчанию reports/report)
     Возвращает полный текст отчета в формате Markdown.
     """
+
+    findings_file = Path(
+        os.getenv(
+            "CYBER_AGENT_FINDINGS_FILE",
+            "reports/findings.json"
+        )
+    )
+
     format = format.lower()
     if format not in {"json", "md", "both"}:
         return "ошибка: format должен быть json, md или both"
@@ -29,14 +37,13 @@ def generate_report(
         except json.JSONDecodeError:
             return "ошибка: findings должен быть валидным JSON"
     else:
-        if FINDINGS_FILE.exists():
+        if findings_file.exists():
             try:
-                items = json.loads(FINDINGS_FILE.read_text(encoding="utf-8"))
+                items = json.loads(
+                    findings_file.read_text(encoding="utf-8")
+                )
             except Exception:
                 pass
-        
-    if not items:
-        return "Нет данных для формирования отчета. Проверьте, были ли сохранены находки через save_finding."
 
     out_dir = Path(output_path).parent
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -54,6 +61,18 @@ def generate_report(
         "---",
         ""
     ]
+
+    # Если находок нет, всё равно формируем отчёт
+    if not items:
+        md_lines.extend([
+            "## Результат проверки",
+            "В текущем запуске зарегистрированных находок нет.",
+            "",
+            "Это не гарантирует отсутствия уязвимостей: "
+            "результат ограничен выполненными проверками.",
+            "",
+        ])
+
     for i, f in enumerate(sorted_items, 1):
         title = f.get('title', 'Без названия')
         severity = f.get('severity', 'N/A')

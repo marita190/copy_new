@@ -10,7 +10,7 @@ def agent_node(state: dict) -> dict:
 
     if not messages or not isinstance(messages[0], SystemMessage):
         messages.insert(0, SystemMessage(content=system_prompt))
-    
+
     #восстанавливаем исходную цель, если её больше нет в истории
     goal = state.get("goal", "")
 
@@ -24,7 +24,7 @@ def agent_node(state: dict) -> dict:
     if not has_user_message:
         original_task = state.get("task", "Продолжай анализ уязвимостей.")
         messages.insert(1, HumanMessage(content=original_task))
-    
+
     findings = state.get("findings", [])
     if findings:
         messages.append(HumanMessage(content=(
@@ -55,10 +55,10 @@ def agent_node(state: dict) -> dict:
         )
 
 
-    
+
     print("[AGENT] Отправляю запрос модели...", flush=True)
     try:
-        
+
         response: AIMessage = (
             llm if limit_reached else llm_tools
         ).invoke(messages)
@@ -67,9 +67,41 @@ def agent_node(state: dict) -> dict:
     except Exception as e:
         print(f"[AGENT] Ошибка при запросе к модели: {e}", flush=True)
         raise
-    
-    result = {"messages": [response]}
+
+
+    #получаем статистику токенов от модели
+    usage = response.usage_metadata or {}
+
+    if not usage:
+        raw_usage = response.response_metadata.get("token_usage", {})
+        usage = {
+            "input_tokens": raw_usage.get("prompt_tokens", 0),
+            "output_tokens": raw_usage.get("completion_tokens", 0),
+            "total_tokens": raw_usage.get("total_tokens", 0),
+        }
+
+    input_used = int(usage.get("input_tokens", 0) or 0)
+    output_used = int(usage.get("output_tokens", 0) or 0)
+    total_used = int(
+        usage.get("total_tokens", 0)
+        or input_used + output_used
+    )
+
+    result = {
+        "messages": [response],
+        "input_tokens": state.get("input_tokens", 0) + input_used,
+        "output_tokens": state.get("output_tokens", 0) + output_used,
+        "total_tokens": state.get("total_tokens", 0) + total_used,
+    }
+
+    print(
+        f"[TOKENS] Запрос: {input_used}, "
+        f"ответ: {output_used}, "
+        f"всего за запуск: {result['total_tokens']}",
+        flush=True,
+    )
+
     if not getattr(response, "tool_calls", None):
         result["final_res"] = response.content
-        
+
     return result

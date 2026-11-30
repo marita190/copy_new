@@ -16,10 +16,14 @@ def build_agent():
     workflow.add_conditional_edges(
         "agent", should_condition, {"tools": "tools", "end": "critic"}
     )
+
     workflow.add_conditional_edges(
-        "tools", 
-        route_after_tools, 
-        {"finding": "finding", "end": END}
+        "tools",
+        route_after_tools,
+        {
+            "finding": "finding",
+            "critic": "critic",
+        }
     )
     workflow.add_edge("finding", "agent")
     workflow.add_conditional_edges(

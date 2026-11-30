@@ -15,3 +15,6 @@ class AgentState(TypedDict, total=False):
     defend_mode: bool
     system_prompt: str
     goal: str
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int

@@ -1,3 +1,6 @@
+import json
+import os
+from pathlib import Path
 from langchain_core.messages import ToolMessage
 from cyber_agent.agent.config import get_name_to_tools, MAX_TOOL_CALLS
 from cyber_agent.agent.defend_agent import (
@@ -5,6 +8,80 @@ from cyber_agent.agent.defend_agent import (
     DEFENSIVE_ALLOWED_TOOLS,
 )
 
+
+def collect_report_findings(state: dict, args: dict) -> str:
+    """
+    Собирает находки из состояния агента, файла
+    текущего запуска и аргументов generate_report.
+    """
+
+    combined = []
+
+    # 1. Находки из LangGraph.
+    combined.extend(state.get("findings", []))
+
+    # 2. Находки, сохранённые через save_finding.
+    findings_file = Path(
+        os.getenv(
+            "CYBER_AGENT_FINDINGS_FILE",
+            "reports/findings.json"
+        )
+    )
+
+    if findings_file.exists():
+        try:
+            saved = json.loads(
+                findings_file.read_text(encoding="utf-8")
+            )
+            if isinstance(saved, list):
+                combined.extend(saved)
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"[REPORT] Ошибка чтения находок: {exc}")
+
+    # 3. Находки, переданные самой моделью.
+    raw_findings = args.get("findings", "")
+
+    if raw_findings:
+        try:
+            parsed = json.loads(raw_findings)
+            if isinstance(parsed, list):
+                combined.extend(parsed)
+            else:
+                print("[REPORT] Ожидался список находок")
+        except (TypeError, json.JSONDecodeError):
+            print("[REPORT] Некорректный JSON находок модели")
+
+    # 4. Убираем дубликаты
+    unique = []
+    seen = set()
+
+    for item in combined:
+        if not isinstance(item, dict):
+            continue
+
+        finding = item.copy()
+        # В Finding используется type,
+        # а generate_report ожидает category.
+        if not finding.get("category"):
+            finding["category"] = finding.get("type", "N/A")
+
+        key = (
+            str(finding.get("title", "")).strip().lower(),
+            str(finding.get("evidence", "")).strip(),
+        )
+
+        if key in seen:
+            continue
+
+        seen.add(key)
+        unique.append(finding)
+
+    print(
+        f"[REPORT] Собрано уникальных находок: {len(unique)}",
+        flush=True,
+    )
+
+    return json.dumps(unique, ensure_ascii=False)
 
 def tools_node(state) -> dict:
     last = state["messages"][-1]
@@ -40,6 +117,12 @@ def tools_node(state) -> dict:
 
         else:
             tool = name_to_tools.get(name)
+
+            # Для отчёта объединяем находки из всех источников.
+            if name == "generate_report":
+                args = dict(args)
+                args["findings"] = collect_report_findings(state, args)
+
             print(f"[AGENT] Запускаю инструмент: {name}", flush=True)
 
             try:
