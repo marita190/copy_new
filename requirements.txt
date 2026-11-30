@@ -13,3 +13,4 @@ faiss-cpu>=1.7.4
 markdown>=3.5.0 
 tqdm>=4.66.0
 fastembed>=0.3.0
+PyJWT>=2.8.0

@@ -23,6 +23,8 @@ from .http_request_with_auth import http_request_with_auth
 from .test_xss_reflected import test_xss_reflected
 from .test_xxe_upload import test_xxe_upload
 from .rag_tool import rag_tool
+from .forge_jwt import forge_jwt_token
+
 # Инструменты, уже существующие локально
 from .test_admin_api_unprotected import test_admin_api_unprotected
 from .test_ftp_directory_listing import test_ftp_directory_listing
@@ -32,6 +34,8 @@ from .test_negative_quantity import test_negative_quantity
 from .test_forged_review_xss import test_forged_review_xss
 from .test_security_txt import test_security_txt
 from .run_ffuf import test_ffuf
+from .run_trivy import run_trivy_scan
+from .run_bandit import run_bandit
 
 
 ALL_TOOLS = [
@@ -67,6 +71,9 @@ ALL_TOOLS = [
     test_forged_review_xss,
     test_security_txt,
     test_ffuf,
+    run_trivy_scan,
+    run_bandit,
+    forge_jwt_token
 ]
 
 __all__ = [
