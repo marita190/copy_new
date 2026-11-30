@@ -36,6 +36,7 @@ from .test_forged_review_xss import test_forged_review_xss
 from .test_security_txt import test_security_txt
 from .run_ffuf import test_ffuf
 from .run_trivy import run_trivy_scan
+from .run_trivy_config import run_trivy_config
 from .run_bandit import run_bandit
 
 
@@ -78,7 +79,8 @@ ALL_TOOLS = [
     analyze_hash,
     encode_decode,
     check_weak_crypto,
-    analyze_certificate
+    analyze_certificate,
+    run_trivy_config
 ]
 
 __all__ = [
