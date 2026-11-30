@@ -24,8 +24,9 @@ def main() -> None:
     print("=" * 30)
     print(f"ЗАДАЧА ДЛЯ АГЕНТА:\n{task}")
     print("=" * 30)
+    
     initial_state = {
-        "messages": [HumanMessage(content=f"System: {system_prompt}\n\nUser: {task}")],
+        "messages": [HumanMessage(content=task)],
         "defend_mode": args.defend,
         "revision_count": 0,
         "tools_call_count": 0,
@@ -33,6 +34,7 @@ def main() -> None:
         "findings": [],
         "system_prompt": system_prompt,
     }
+
     config = RunnableConfig(recursion_limit=40)
     try:
         result = agent.invoke(initial_state, config=config)
