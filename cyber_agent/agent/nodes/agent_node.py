@@ -1,6 +1,5 @@
 from langchain_core.messages import SystemMessage, HumanMessage, AIMessage, ToolMessage
-from cyber_agent.agent.config import llm_tools
-
+from cyber_agent.agent.config import llm, llm_tools, MAX_TOOL_CALLS
 def agent_node(state: dict) -> dict:
     messages = list(state.get("messages", []))
     default_system_prompt = (
@@ -11,6 +10,16 @@ def agent_node(state: dict) -> dict:
 
     if not messages or not isinstance(messages[0], SystemMessage):
         messages.insert(0, SystemMessage(content=system_prompt))
+    
+    #восстанавливаем исходную цель, если её больше нет в истории
+    goal = state.get("goal", "")
+
+    if goal and not any(
+        isinstance(msg, HumanMessage) and msg.content == goal
+        for msg in messages
+    ):
+        messages.insert(1, HumanMessage(content=goal))
+
     has_user_message = any(isinstance(msg, HumanMessage) for msg in messages)
     if not has_user_message:
         original_task = state.get("task", "Продолжай анализ уязвимостей.")
@@ -26,10 +35,34 @@ def agent_node(state: dict) -> dict:
             "(например, security.txt). "
             "Не придумывай новые доказательства и не удаляй находки."
         )))
+
+    #проверяем исчерпан ли лимит инструментов
+    limit_reached = (
+        state.get("tools_call_count", 0) >= MAX_TOOL_CALLS
+    )
+
+    if limit_reached:
+        messages.insert(
+            1,
+            SystemMessage(content=(
+                "Лимит вызовов инструментов исчерпан. "
+                "Больше не вызывай инструменты. "
+                "Сформируй итоговый отчёт по уже полученным данным. "
+                "Не придумывай результаты проверок. "
+                "Если доказательств недостаточно, "
+                "укажи requires_verification."
+            ))
+        )
+
+
     
     print("[AGENT] Отправляю запрос модели...", flush=True)
     try:
-        response: AIMessage = llm_tools.invoke(messages)
+        
+        response: AIMessage = (
+            llm if limit_reached else llm_tools
+        ).invoke(messages)
+
         print("[AGENT] Ответ модели получен", flush=True)
     except Exception as e:
         print(f"[AGENT] Ошибка при запросе к модели: {e}", flush=True)

@@ -33,6 +33,7 @@ def main() -> None:
         "final_res": "",
         "findings": [],
         "system_prompt": system_prompt,
+        "goal": task,
     }
 
     config = RunnableConfig(recursion_limit=40)

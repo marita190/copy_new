@@ -14,3 +14,4 @@ class AgentState(TypedDict, total=False):
     findings: list[dict]
     defend_mode: bool
     system_prompt: str
+    goal: str
