@@ -13,7 +13,6 @@ if not NSU_TOKEN:
     )
 
 MAX_REVISIONS = 2 #максимум две попытки доработать отчёт после замечаний критика
-MAX_TOOL_CALLS = 8 #максимум восемь вызовов инструментов за один запуск агента
 
 llm = ChatOpenAI(
     model="qwen3.8-flash-next", 

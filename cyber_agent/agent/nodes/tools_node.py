@@ -2,7 +2,7 @@ import json
 import os
 from pathlib import Path
 from langchain_core.messages import ToolMessage
-from cyber_agent.agent.config import get_name_to_tools, MAX_TOOL_CALLS
+from cyber_agent.agent.config import get_name_to_tools
 from cyber_agent.agent.defend_agent import (
     replace_tool_output,
     DEFENSIVE_ALLOWED_TOOLS,
@@ -33,10 +33,15 @@ def collect_report_findings(state: dict, args: dict) -> str:
             saved = json.loads(
                 findings_file.read_text(encoding="utf-8")
             )
+
             if isinstance(saved, list):
                 combined.extend(saved)
+
         except (OSError, json.JSONDecodeError) as exc:
-            print(f"[REPORT] Ошибка чтения находок: {exc}")
+            print(
+                f"[REPORT] Ошибка чтения находок: {exc}",
+                flush=True,
+            )
 
     # 3. Находки, переданные самой моделью.
     raw_findings = args.get("findings", "")
@@ -44,14 +49,22 @@ def collect_report_findings(state: dict, args: dict) -> str:
     if raw_findings:
         try:
             parsed = json.loads(raw_findings)
+
             if isinstance(parsed, list):
                 combined.extend(parsed)
             else:
-                print("[REPORT] Ожидался список находок")
-        except (TypeError, json.JSONDecodeError):
-            print("[REPORT] Некорректный JSON находок модели")
+                print(
+                    "[REPORT] Ожидался список находок",
+                    flush=True,
+                )
 
-    # 4. Убираем дубликаты
+        except (TypeError, json.JSONDecodeError):
+            print(
+                "[REPORT] Некорректный JSON находок модели",
+                flush=True,
+            )
+
+    # 4. Убираем дубликаты.
     unique = []
     seen = set()
 
@@ -60,10 +73,13 @@ def collect_report_findings(state: dict, args: dict) -> str:
             continue
 
         finding = item.copy()
+
         # В Finding используется type,
         # а generate_report ожидает category.
         if not finding.get("category"):
-            finding["category"] = finding.get("type", "N/A")
+            finding["category"] = finding.get(
+                "type", "N/A"
+            )
 
         key = (
             str(finding.get("title", "")).strip().lower(),
@@ -83,78 +99,116 @@ def collect_report_findings(state: dict, args: dict) -> str:
 
     return json.dumps(unique, ensure_ascii=False)
 
+
 def tools_node(state) -> dict:
+    """
+    Выполняет инструменты, запрошенные моделью.
+
+    Ограничения на количество вызовов здесь нет.
+    Счётчик используется только для статистики.
+    """
+
     last = state["messages"][-1]
+
     used = state.get("tools_call_count", 0)
     defend = state.get("defend_mode", False)
 
     tool_messages = []
     name_to_tools = get_name_to_tools()
+
     final_report_text = state.get("final_res", "")
 
+    # Обрабатываем все инструменты, запрошенные моделью.
     for call in last.tool_calls:
         name = call["name"]
         args = call["args"]
         call_id = call["id"]
 
-        # Проверяем лимит перед каждым вызовом.
-        within_limit = used < MAX_TOOL_CALLS
+        print(
+            f"[AGENT] Запускаю инструмент: {name}",
+            flush=True,
+        )
 
-        if not within_limit:
-            result = (
-                f"Лимит вызовов инструментов ({MAX_TOOL_CALLS}) "
-                "исчерпан. Инструмент не запускался. "
-                "Необходимо завершить анализ по имеющимся данным."
-            )
-            print(f"[LIMIT] Инструмент {name} пропущен", flush=True)
-
-        elif defend and name not in DEFENSIVE_ALLOWED_TOOLS:
+        # 1. Проверяем разрешение инструмента
+        # в защитном режиме.
+        if defend and name not in DEFENSIVE_ALLOWED_TOOLS:
             result = (
                 f"[Guardrails: инструмент '{name}' "
                 "запрещён в режиме защиты]"
             )
-            used += 1
 
         else:
             tool = name_to_tools.get(name)
 
-            # Для отчёта объединяем находки из всех источников.
+            # 2. Перед созданием отчёта собираем
+            # все находки из доступных источников.
             if name == "generate_report":
                 args = dict(args)
-                args["findings"] = collect_report_findings(state, args)
 
-            print(f"[AGENT] Запускаю инструмент: {name}", flush=True)
-
-            try:
-                result = (
-                    tool.invoke(args)
-                    if tool
-                    else f"Инструмент '{name}' не найден."
+                args["findings"] = collect_report_findings(
+                    state, args
                 )
-            except Exception as exc:
-                result = f"Ошибка при вызове {name}: {exc}"
 
-            used += 1
+            # 3. Выполняем инструмент.
+            try:
+                if tool:
+                    result = tool.invoke(args)
+                else:
+                    result = (
+                        f"Инструмент '{name}' не найден."
+                    )
+
+            except Exception as exc:
+                result = (
+                    f"Ошибка при вызове {name}: {exc}"
+                )
+
+        # 4. Увеличиваем счётчик только для статистики.
+        used += 1
 
         text = str(result)
 
+        # 5. Обрабатываем результат в защитном режиме.
         if defend:
             text = replace_tool_output(text)
 
-        # Каждому вызову модели соответствует ответ инструмента,
-        # даже если выполнение было заблокировано.
+        # 6. Сохраняем ответ инструмента в историю.
+        # Даже при ошибке нужен ответ с tool_call_id.
         tool_messages.append(
-            ToolMessage(content=text, tool_call_id=call_id)
+            ToolMessage(
+                content=text,
+                tool_call_id=call_id,
+            )
         )
 
         print(
-            f"[AGENT] Использовано вызовов: {used}/{MAX_TOOL_CALLS}",
+            f"[AGENT] Инструмент {name} завершён",
             flush=True,
         )
 
-        if name == "generate_report" and within_limit:
-            final_report_text = text
+        print(
+            f"[AGENT] Всего вызовов инструментов: {used}",
+            flush=True,
+        )
 
+        # 7. Сохраняем итоговый отчёт,
+        # только если он действительно создан.
+        if name == "generate_report":
+            if text.lstrip().startswith(
+                "# 🛡️ Отчет о проверке безопасности"
+            ):
+                final_report_text = text
+                print(
+                    "[REPORT] Итоговый отчёт сформирован",
+                    flush=True,
+                )
+            else:
+                print(
+                    "[REPORT] Отчёт не был сформирован успешно",
+                    flush=True,
+                )
+
+    # 8. Возвращаем обновлённое состояние LangGraph.
     update = {
         "messages": tool_messages,
         "tools_call_count": used,
