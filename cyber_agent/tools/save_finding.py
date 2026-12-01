@@ -9,7 +9,7 @@ from datetime import datetime
 def get_findings_file() -> Path:
     return Path(
         os.getenv(
-            "CYBER_AGENT_findings_file",
+            "CYBER_AGENT_FINDINGS_FILE",
             "reports/findings.json"
         )
     )
