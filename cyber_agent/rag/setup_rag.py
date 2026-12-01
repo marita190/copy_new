@@ -33,7 +33,7 @@ def main():
     print("Генерация векторов")
     print("Загрузка локальной модели эмбеддингов")
     embeddings = FastEmbedEmbeddings(
-        model_name="BAAI/bge-small-en-v1.5"  
+        model_name="BAAI/bge-m3"  
     )  
     vectorstore = FAISS.from_documents(chunks, embeddings)
     os.makedirs(index_path, exist_ok=True)

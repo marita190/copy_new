@@ -60,7 +60,7 @@ def main() -> None:
         "total_tokens": 0,
     }
 
-    config = RunnableConfig(recursion_limit=40)
+    config = RunnableConfig(recursion_limit=100)
     try:
         result = agent.invoke(initial_state, config=config)
         report = result.get("final_res") or "Агент не сформировал отчёт."
