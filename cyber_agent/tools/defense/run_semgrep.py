@@ -18,7 +18,7 @@ def run_semgrep(source_path: str, rules_path: str = ""):
     """
     Запускает Semgrep на исходниках для поиска паттернов уязвимостей.
     Если rules_path не указан, использует встроенный набор:
-    OWASP Top 10, CWE Top 25, JWT, Node.js, Secrets 
+    OWASP Top 10, CWE Top 25, JWT, Node.js, Secrets
 
     source_path - путь к коду
     rules_path - путь к файлу правил (опционально)
@@ -26,12 +26,13 @@ def run_semgrep(source_path: str, rules_path: str = ""):
     Возвращает: JSON со списком находок (check_id, path, line, message, severity, snippet)
     """
     if not os.path.exists(source_path):
-        return f"не найден путь: {source_path}"
-
+        raise FileNotFoundError(f"Не найден путь: {source_path}")
     configs = []
     if rules_path:
         if not os.path.exists(rules_path):
-            return f"не найден файл правил: {rules_path}"
+            raise FileNotFoundError(
+                f"Не найден файл правил: {rules_path}"
+            )
         configs = ["--config", rules_path]
     else:
         for cfg in DEFAULT_CONFIGS:
@@ -89,7 +90,11 @@ def run_semgrep(source_path: str, rules_path: str = ""):
             result = result[:20000] + "\n... [вывод обрезан]"
         return result
 
-    except subprocess.TimeoutExpired:
-        return "ошибка: Semgrep превысил таймаут 600 секунд"
-    except Exception as e:
-        return f"ошибка {e}"
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            "Semgrep превысил таймаут 600 секунд"
+        ) from exc
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(
+            "Получен некорректный JSON"
+        ) from exc

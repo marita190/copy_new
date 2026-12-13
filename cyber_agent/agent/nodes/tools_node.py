@@ -173,9 +173,12 @@ def tools_node(state) -> dict:
                     )
 
             except Exception as exc:
-                result = (
-                    f"Ошибка при вызове {name}: {exc}"
-                )
+                result = f"Ошибка при вызове {name}: {exc}"
+                if defend and name == "run_semgrep":
+                    print(
+                        "[BLUE] Проверка Semgrep прервана из-за ошибки.",
+                        flush=True,
+                    )
 
         # 4. Увеличиваем счётчик только для статистики.
         used += 1

@@ -42,8 +42,14 @@ def generate_report(
                 items = json.loads(
                     findings_file.read_text(encoding="utf-8")
                 )
-            except Exception:
-                pass
+            except json.JSONDecodeError as exc:
+                raise RuntimeError(
+                    "Файл findings.json содержит некорректный JSON"
+                ) from exc
+            except OSError as exc:
+                raise RuntimeError(
+                    f"Ошибка чтения файла findings.json: {exc}"
+                ) from exc
 
     out_dir = Path(output_path).parent
     out_dir.mkdir(parents=True, exist_ok=True)
