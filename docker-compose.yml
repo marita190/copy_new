@@ -14,7 +14,6 @@ services:
           echo 'juice-shop уже установлен';
         fi
       "
-
   juice-shop:
     image: bkimminich/juice-shop:latest
     container_name: juice-shop
@@ -170,7 +169,14 @@ services:
       dockerfile: Dockerfile
       target: agent
     container_name: cyber-security-agent
-    depends_on: 
+    user: "${HOST_UID:-10001}:${HOST_GID:-10001}"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /home/agentuser:uid=${HOST_UID:-10001},gid=${HOST_GID:-10001},mode=0700
+    depends_on:
       juice-shop:
         condition: service_healthy
       juice-shop-source:

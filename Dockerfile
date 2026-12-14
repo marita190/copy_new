@@ -51,6 +51,9 @@ RUN install -m 0755 -d /etc/apt/keyrings && \
 
 WORKDIR /app
 
+RUN groupadd -g 10001 agentgroup && \
+    useradd -u 10001 -g agentgroup -m -s /bin/bash agentuser
+
 # Установка Trivy
 RUN apt-get update && apt-get install -y --no-install-recommends wget gnupg ca-certificates \
     && wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key | gpg --dearmor | tee /usr/share/keyrings/trivy.gpg > /dev/null \
@@ -119,10 +122,16 @@ RUN mkdir -p /app/tools/wordlists && \
     test -s /app/tools/wordlists/hidden_paths.txt
 
 # Папка с отчётами
-RUN mkdir -p /app/reports && chmod 777 /app/reports
+
+RUN mkdir -p /app/reports && \
+    chown agentuser:agentgroup /app/reports && \
+    chmod 750 /app/reports
 
 ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1
+    PYTHONDONTWRITEBYTECODE=1 \
+    HOME=/home/agentuser
+
+USER agentuser:agentgroup
 
 # Запуск агента 
 CMD ["python", "-u", "-m", "cyber_agent.agent.cli.main", \
