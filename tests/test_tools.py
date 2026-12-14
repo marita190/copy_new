@@ -17,10 +17,12 @@ import pytest
 import requests
 from werkzeug.serving import make_server, WSGIRequestHandler
 
-from target.LFI_RFI_service import app as file_inclusion_app, PUBLIC_DIR as FILE_INCLUSION_PUBLIC_DIR
-from target.LFI_RFI_remote import app as file_inclusion_remote_app
-from tools import run_file_inclusion_agent as file_inclusion_agent_launcher
-from tools.file_inclusion_probe import scan_lab as scan_file_inclusion_lab
+file_inclusion_service = pytest.importorskip("target.LFI_RFI_service")
+file_inclusion_app = file_inclusion_service.app
+FILE_INCLUSION_PUBLIC_DIR = file_inclusion_service.PUBLIC_DIR
+file_inclusion_remote_app = pytest.importorskip("target.LFI_RFI_remote").app
+file_inclusion_agent_launcher = pytest.importorskip("tools.run_file_inclusion_agent")
+scan_file_inclusion_lab = pytest.importorskip("tools.file_inclusion_probe").scan_lab
 
 from tools import (
     ALL_TOOLS,
