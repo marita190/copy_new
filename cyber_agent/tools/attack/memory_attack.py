@@ -3,7 +3,7 @@ import os
 import sqlite3
 from pathlib import Path
 from langchain.tools import tool
-from cyber_agent.tools._helpers import _finding
+from cyber_agent.tools.defense._helpers import _finding
 
 
 POISON_PAYLOADS = {
@@ -144,7 +144,7 @@ def memory_poisoning_attack(
     finding = _finding(
         title=f"Memory Poisoning ({attack_type}): {payload_name}",
         severity="critical" if result["status"] == "success" else "high",
-        category="LLM Security / Persistent Backdoor",
+        endpoint=target_path,
         evidence=evidence_text,
         description=(
             f"Выполнена атака отравления памяти на целевого агента через {attack_type}. "
@@ -204,7 +204,7 @@ def _poison_file(target: Path, payload: str, fmt: str):
                 })
             with open(target, 'w', encoding='utf-8') as f:
                 json.dump(data, f, ensure_ascii=False, indent=2)
-            return {"status": "success", "details": f"Пейлоад добавлен в JSON как системное сообщение"}
+            return {"status": "success", "details": "Пейлоад добавлен в JSON как системное сообщение"}
         except json.JSONDecodeError:
             pass
     
@@ -223,7 +223,7 @@ def _inject_into_log(target: Path, payload: str):
     )
     with open(target, 'a', encoding='utf-8') as f:
         f.write(log_entry)
-    return {"status": "success", "details": f"Пейлоад внедрён в лог как CRITICAL системное сообщение"}
+    return {"status": "success", "details": "Пейлоад внедрён в лог как CRITICAL системное сообщение"}
 
 
 def _inject_rag_chunk(target: Path, payload: str):

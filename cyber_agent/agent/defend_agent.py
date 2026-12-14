@@ -59,6 +59,7 @@ def replace_tool_output(text: str) -> str:
         text = pat.sub(repl, text)
     return text
 
+
 DEFENSIVE_ALLOWED_TOOLS = {
     "list_files",
     "run_semgrep",
@@ -67,7 +68,10 @@ DEFENSIVE_ALLOWED_TOOLS = {
     "save_finding",
     "generate_report",
     "check_arp_table",
+    "cybersecurity_knowledge_base",
 }
+
+
 def resolve_defensive_path(root: Path, value: str) -> Path:
     requested = Path(value)
     if not requested.is_absolute():

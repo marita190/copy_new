@@ -18,3 +18,45 @@ services:
     volumes:
       - ./agent_plugin.py:/app/agent_plugin.py:ro
       - ./plugins:/app/plugins:ro
+      - ./cyber_agent:/app/cyber_agent:ro
+
+  agent-ui:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: agent
+    container_name: cyber-security-agent-ui
+    ports:
+      - "8502:8502"
+    environment:
+      - TARGET_URL=http://juice-shop:3000
+      - SOURCE_PATH=/app/juice-shop
+      - RULES_PATH=/app/rules/all_rulles_semgrep.yaml
+      - SQLI_LAB_URL=http://sqli-lab-backend:5000
+      - SQLI_SOURCE_PATH=/app/sqli-lab
+      - NOSQLI_LAB_URL=http://nosqli-lab-backend:5000
+      - NOSQLI_SOURCE_PATH=/app/nosqli-lab
+      - DAN_LAB_URL=http://dan-llm:5001
+      - WEBAUTHN_LAB_URL=http://webauthn-lab:5001
+      - COMPOSE_NETWORK=cyber_security_agent_default
+      - HOST_REPORTS_DIR=/app/reports
+    env_file:
+      - .env
+    volumes:
+      - ./web_ui.py:/app/web_ui.py:ro
+      - ./cyber_agent:/app/cyber_agent:ro
+      - ./plugins:/app/plugins:ro
+      - ./prompts:/app/prompts:ro
+      - ./rules:/app/rules:ro
+      - ./reports:/app/reports
+      - ./juice-shop:/app/juice-shop:ro
+      - ./target:/app/target:ro
+      - ./laboratorys/sqli:/app/sqli-lab:ro
+      - ./laboratorys/nosqli:/app/nosqli-lab:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    working_dir: /app
+    networks: [default, file-inclusion-lab]
+    command: >
+      sh -c "pip install --quiet streamlit &&
+      streamlit run /app/web_ui.py --server.address=0.0.0.0 --server.port=8502 --server.headless=true"
+    restart: unless-stopped
