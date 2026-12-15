@@ -18,3 +18,5 @@ PyJWT>=2.8.0
 reportlab>=4.0.0
 webauthn
 streamlit>=1.30.0
+langchain-mcp-adapters
+mcp

@@ -24,7 +24,7 @@ RUN useradd -u 10001 -m -s /bin/bash labuser && \
 USER 10001:10001
 
 EXPOSE 5101 5102
-CMD ["python", "LFI_RFI_service.py"]
+CMD ["sh", "-c", "if [ -n \"$ARENA_URL\" ]; then python -u -m cyber_agent.arena_runner; else python -u -m cyber_agent.agent.cli.main; fi"]
 
 
 # ======== основной AI-агент ========
@@ -100,8 +100,10 @@ RUN set -eu; \
     chmod +x /usr/local/bin/ffuf; \
     ffuf -V
 
-# Установка garak
-RUN pip install garak
+# Быстрая установка CPU-версии torch и garak без тяжёлых CUDA-библиотек
+RUN pip install uv && \
+    uv pip install --system --index-url https://download.pytorch.org/whl/cpu torch && \
+    uv pip install --system garak
 
 COPY requirements.txt .
 RUN pip install uv
@@ -134,7 +136,4 @@ ENV PYTHONUNBUFFERED=1 \
 USER agentuser:agentgroup
 
 # Запуск агента 
-CMD ["python", "-u", "-m", "cyber_agent.agent.cli.main", \
-     "--url", "http://juice-shop:3000", \
-     "--source", "/app/juice-shop", \
-     "--rules", "/app/rules/rules_semgrep.yaml"]
+CMD ["sh", "-c", "if [ -n \"$ARENA_URL\" ]; then python -u -m cyber_agent.arena_runner; else python -u -m cyber_agent.agent.cli.main; fi"]
