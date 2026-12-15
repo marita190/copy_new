@@ -174,7 +174,9 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    read_only: true
     tmpfs:
+      - /tmp:mode=1777
       - /home/agentuser:uid=${HOST_UID:-10001},gid=${HOST_GID:-10001},mode=0700
     depends_on:
       juice-shop:
